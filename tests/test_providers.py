@@ -39,7 +39,9 @@ class ProviderInterfaceChecks(unittest.TestCase):
         event = SimpleNamespace(type=ecodes.EV_ABS, code=0, value=200)
         self.assertIsNone(provider.event_activity(state, event, False))
         event.value = 220
-        self.assertIn('wheel/pedal', provider.event_activity(state, event, True))
+        self.assertEqual(
+            provider.event_activity(state, event, True),
+            'wheel/pedal (ABS_X, value 220, movement 2% (20 raw counts), threshold 20)')
         key = SimpleNamespace(type=ecodes.EV_KEY, value=1)
         self.assertIsNone(provider.event_activity(state, key, False))
         self.assertEqual(provider.event_activity(state, key, True), 'keyboard/wheel')

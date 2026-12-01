@@ -476,9 +476,15 @@ class EvdevActivityProvider:
         ecodes = self.ecodes
         if event.type == ecodes.EV_ABS:
             axis = state['axes'].get(event.code)
-            if axis and axis.update(event.value, focused):
+            if axis is None:
+                return None
+            anchor = axis.anchor
+            if axis.update(event.value, focused):
+                movement = abs(event.value - anchor)
+                movement_percent = 100 * movement / (axis.high - axis.low)
                 return (f'wheel/pedal ({ecodes.ABS.get(event.code, event.code)}, '
-                        f'value {event.value}, threshold {axis.threshold})')
+                        f'value {event.value}, movement {movement_percent:.4g}% '
+                        f'({movement} raw counts), threshold {axis.threshold})')
         elif event.type == ecodes.EV_KEY and event.value in (1, 2) and focused:
             return 'keyboard/wheel'
         return None
