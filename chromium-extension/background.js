@@ -66,7 +66,10 @@ async function publish() {
     const sequence = ++snapshotSequence;
     if (!connect()) return;
     try {
-        const windows = await chrome.windows.getAll({populate: true, windowTypes: ["normal"]});
+        const windows = await chrome.windows.getAll({
+            populate: true,
+            windowTypes: ["normal", "app", "popup"]
+        });
         const snapshot = {
             version: 1,
             windows: await Promise.all(windows.map(async window => {
