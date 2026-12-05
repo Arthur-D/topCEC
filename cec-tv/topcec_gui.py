@@ -362,6 +362,7 @@ class GuiBackend(QObject):
         return {
             'output': display, 'connector': '',
             'state': 'unavailable', 'active': False, 'pending': False,
+            'active_known': False, 'pending_known': False,
             'mutable': False, 'capability_message': '', 'message': (
                 'Connect to the host service to check persistent display connector support.'
                 if not self.backendAvailable else
@@ -406,7 +407,7 @@ class GuiBackend(QObject):
         valid_states = set({
             'disabled', 'disabled-restart-required', 'enabled',
             'enabled-restart-required', 'unsupported', 'unavailable',
-            'conflict', 'error',
+            'conflict', 'error', 'unknown',
         })
         for item in states:
             if (item.get('state') not in valid_states

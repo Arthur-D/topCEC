@@ -92,10 +92,6 @@ install -m 0755 cec-tv/cec-kde-settings.py \
     %{buildroot}%{_topcec_appdir}/cec-tv/cec-kde-settings.py
 install -m 0755 cec-tv/cec-power-command.py \
     %{buildroot}%{_topcec_appdir}/cec-tv/cec-power-command.py
-install -D -m 0755 cec-tv/topcec-kargs-helper.py \
-    %{buildroot}%{_libexecdir}/topcec/topcec-kargs-helper
-install -D -m 0644 packaging/net.local.topcec.kargs.policy \
-    %{buildroot}%{_datadir}/polkit-1/actions/net.local.topcec.kargs.policy
 install -m 0755 cec-tv/monitor.py \
     %{buildroot}%{_topcec_appdir}/cec-tv/monitor.py
 install -m 0755 cec-tv/start.py \
@@ -137,8 +133,6 @@ install -D -m 0644 cec-tv/net.local.topcec.svg \
 %{_topcec_appdir}/cec-tv/providers.py
 %{_topcec_appdir}/cec-tv/start.py
 %{_userunitdir}/topcec.service
-%{_libexecdir}/topcec/topcec-kargs-helper
-%{_datadir}/polkit-1/actions/net.local.topcec.kargs.policy
 %{_prefix}/lib/mozilla/native-messaging-hosts/net.local.topcec.media.json
 %dir %{_datadir}/topcec
 %{_datadir}/topcec/firefox-extension/manifest.json

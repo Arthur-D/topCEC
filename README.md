@@ -114,13 +114,13 @@ Correct the settings or use **Retry saving** after resolving the error.
 Diagnostics also keeps a recent host event log, including status changes,
 settings, and monitoring recovery events.
 
-On rpm-ostree hosts where the host RPM's Polkit helper is installed, **Display**
-can keep each detected DRM connector logically available while the physical
-display is off or briefly disconnected. The GUI distinguishes active, pending
-restart, unavailable and conflicting configurations. Enabling may require
-administrator authentication; topCEC never reboots automatically. A
-physically disconnected display can remain available to applications, and GPU
-driver or hardware compatibility may vary.
+On rpm-ostree hosts with `rpm-ostree`, **Display** can keep each detected DRM
+connector logically available while the physical display is off or briefly
+disconnected. Status is readable without administrator privileges. Changes use
+the standard system Polkit dialog through the host service; topCEC does not ask
+for or handle your password and never reboots automatically. Manually configured
+arguments are shown as enabled but remain owned outside topCEC. GPU driver or
+hardware compatibility may vary.
 
 ## Configure without the GUI
 
