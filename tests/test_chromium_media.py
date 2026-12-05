@@ -87,12 +87,51 @@ class ChromiumMediaChecks(unittest.TestCase):
         self.assertIn('invalid', self.media.state('chromium', ['TV'], 11, 15)[1])
 
     def test_browser_web_app_is_identified_by_executable_and_unknown_is_conservative(self):
-        self.media = ChromiumMedia(read_exe=lambda _: '/opt/google/chrome/chrome')
-        self.desktop([self.window('custom-web-app', 'Video - Google Chrome', 'TV')])
+        inspected = []
+        self.media = ChromiumMedia(read_exe=lambda pid: inspected.append(pid)
+                                   or '/opt/google/chrome/chrome')
+        row = self.window('', 'Video - Google Chrome', 'TV')
+        self.desktop([row])
+        self.assertEqual(inspected, [42])
         self.report('chrome', 'a', 'Video', True)
         self.assertEqual(self.media.state('chrome', ['TV'], 11, 15), (True, None))
         self.media = ChromiumMedia(read_exe=lambda _: '/some/unknown/chrome')
-        self.desktop([self.window('custom-web-app', 'Video', 'TV')])
+        row = self.window('', 'Video', 'TV')
+        self.desktop([row])
+        self.assertIn('identity is unknown', self.media.state('chrome', ['TV'], 11, 15)[1])
+
+    def test_inaccessible_unrelated_process_does_not_interrupt_snapshot(self):
+        def inaccessible(pid):
+            raise PermissionError(pid)
+
+        self.media = ChromiumMedia(read_exe=inaccessible)
+        self.desktop([
+            self.window('org.example.authentication', 'Authentication - Browserish', 'TV'),
+            self.window('org.chromium.Chromium', 'Video - Chromium', 'TV'),
+        ])
+        self.report('chromium', 'a', 'Video', True)
+        self.assertEqual(self.media.state('chromium', ['TV'], 11, 15), (True, None))
+
+    def test_disappearing_process_is_skipped_but_other_windows_are_monitored(self):
+        def executable(pid):
+            if pid == 41:
+                raise ProcessLookupError(pid)
+            return '/opt/google/chrome/chrome'
+
+        self.media = ChromiumMedia(read_exe=executable)
+        disappearing = self.window('', 'Gone', 'TV')
+        disappearing['pid'] = 41
+        browser = self.window('', 'Video - Google Chrome', 'TV')
+        browser['pid'] = 42
+        self.desktop([disappearing, browser])
+        self.report('chrome', 'a', 'Video', True)
+        self.assertEqual(self.media.state('chrome', ['TV'], 11, 15), (True, None))
+
+    def test_inaccessible_ambiguous_window_preserves_fail_safe(self):
+        self.media = ChromiumMedia(
+            read_exe=lambda _: (_ for _ in ()).throw(PermissionError('denied')))
+        self.desktop([self.window('', 'Unknown', 'TV')])
+        self.report('chrome', 'a', 'Unknown', True)
         self.assertIn('identity is unknown', self.media.state('chrome', ['TV'], 11, 15)[1])
 
     def test_settings_validate_and_default_to_off(self):

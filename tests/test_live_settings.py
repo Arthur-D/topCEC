@@ -507,6 +507,25 @@ class LiveSettingsChecks(unittest.TestCase):
 
             self.run_service(path, scenario)
 
+    def test_repeated_window_snapshot_errors_are_logged_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'config.json'
+
+            def scenario(context):
+                receiver = context.receiver
+                receiver.Report('Desktop-snapshot: not-json')
+                receiver.Report('Desktop-snapshot: not-json')
+                messages = [entry['message']
+                            for entry in json.loads(receiver.GetStatus())['event_log']]
+                self.assertEqual(sum(
+                    message.startswith('Browser window snapshot unavailable:')
+                    for message in messages), 1)
+                self.assertEqual(sum(
+                    message.startswith('Firefox window snapshot unavailable:')
+                    for message in messages), 1)
+
+            self.run_service(path, scenario)
+
     def test_chromium_audio_blocks_only_selected_browser_and_display(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'config.json'
