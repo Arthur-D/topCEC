@@ -155,6 +155,7 @@ class ChromiumMedia:
                 or set(captions) != set(titles)):
             return False, 'Browser windows cannot be uniquely matched to extension data'
         by_title = {normalized_title(browser, window['title']): window for window in windows}
+        error = None
         for snapshot in snapshots:
             output = by_title[snapshot['active_title'].strip()]['output']
             tabs = snapshot['tabs']
@@ -163,9 +164,9 @@ class ChromiumMedia:
             unknown = video and any(tab['video'] is None for tab in tabs)
             if active or unknown:
                 if output in ('', 'unknown', 'ingen'):
-                    return False, 'Browser media display is unknown'
-                if output in outputs:
-                    if unknown:
-                        return False, 'Browser video state is unknown'
-                    return True, None
-        return False, None
+                    error = 'Browser media display is unknown'
+                elif output in outputs:
+                    if active:
+                        return True, None
+                    error = error or 'Browser video state is unknown'
+        return False, error

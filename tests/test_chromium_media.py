@@ -69,6 +69,9 @@ class ChromiumMediaChecks(unittest.TestCase):
         self.media.update(json.dumps(report), 11)
         self.assertIn('unknown', self.media.state('chromium', ['TV'], 11, 15, video=True)[1])
         self.assertEqual(self.media.state('chromium', ['other'], 11, 15, video=True), (False, None))
+        report['windows'][0]['tabs'][0]['video'] = True
+        self.media.update(json.dumps(report), 12)
+        self.assertEqual(self.media.state('chromium', ['TV'], 12, 15, video=True), (True, None))
 
     def test_browser_only_on_another_display_needs_no_extension(self):
         self.desktop([self.window('chromium', 'Video - Chromium', 'other')])

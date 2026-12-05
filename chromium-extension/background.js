@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 const HOST = "net.local.topcec.media";
+const NON_VIDEO_BROWSER_PAGES = /^chrome:\/\/(?:extensions|newtab|new-tab-page|settings)(?:[/?#]|$)/;
 let port = null;
 let retry = null;
 let snapshotSequence = 0;
@@ -15,20 +16,23 @@ async function withinTimeout(promise) {
     }
 }
 
-async function videoState(tabId) {
+async function videoState(tab) {
+    // Chrome blocks content scripts on its own settings and new-tab pages.
+    if (NON_VIDEO_BROWSER_PAGES.test(tab.url || "")) return false;
     try {
-        const frames = await withinTimeout(chrome.webNavigation.getAllFrames({tabId}));
+        const frames = await withinTimeout(chrome.webNavigation.getAllFrames({tabId: tab.id}));
         if (!frames || !frames.length) return null;
         const states = await Promise.all(frames.map(async frame => {
             try {
                 const result = await withinTimeout(chrome.tabs.sendMessage(
-                    tabId, "topcec-video-state", {frameId: frame.frameId}));
+                    tab.id, "topcec-video-state", {frameId: frame.frameId}));
                 return typeof result?.playing === "boolean" ? result.playing : null;
             } catch (_error) {
                 return null;
             }
         }));
-        return states.includes(null) ? null : states.some(Boolean);
+        if (states.includes(true)) return true;
+        return states.includes(null) ? null : false;
     } catch (_error) {
         return null;
     }
@@ -82,7 +86,7 @@ async function publish() {
                         audible: typeof tab.audible === "boolean" ? tab.audible : null,
                         muted: typeof tab.mutedInfo?.muted === "boolean"
                             ? tab.mutedInfo.muted : null,
-                        video: await videoState(tab.id)
+                        video: await videoState(tab)
                     })))
                 };
             }))
