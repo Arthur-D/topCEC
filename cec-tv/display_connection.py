@@ -222,7 +222,11 @@ class KernelArgumentManager:
     def _counts(arguments, connector):
         entries = connector_video_arguments(arguments, connector)
         enabled = [entry for entry in entries if entry['options'] == 'e']
-        conflicting = [entry for entry in entries if entry['options'] != 'e']
+        expected = display_argument(connector)
+        conflicting = [
+            entry for entry in entries
+            if entry['options'] != 'e' or entry['argument'] != expected
+        ]
         return entries, enabled, conflicting
 
     def snapshot(self):
@@ -352,10 +356,15 @@ class KernelArgumentManager:
             'capability_message': capability.message, 'message': message,
         }
 
-    def change(self, connector, desired, managed):
+    def change(self, connector, desired, managed, allow_external_removal=False):
         connector = validate_connector(connector)
-        if type(desired) is not bool or type(managed) is not bool:
-            raise ValueError('Desired and managed states must be booleans')
+        if (type(desired) is not bool or type(managed) is not bool
+                or type(allow_external_removal) is not bool):
+            raise ValueError(
+                'Desired, managed, and external removal states must be booleans')
+        if desired and allow_external_removal:
+            raise ValueError(
+                'External removal confirmation is only valid when disabling')
         capability = self.backend.capability()
         if not capability.supported:
             raise DisplayConnectionUnsupported(capability.message)
@@ -382,13 +391,18 @@ class KernelArgumentManager:
             return {'operation': 'append', 'managed': True}
 
         if pending_enabled:
-            if len(pending_enabled) > 1:
+            if (len(pending_enabled) > 1 or len(active_enabled) > 1):
                 raise DisplayConnectionConflict(
-                    'Duplicate connector arguments exist in the pending configuration; '
+                    'Duplicate connector arguments exist in the kernel configuration; '
                     'topCEC did not remove any of them.')
-            if not managed:
+            if pending_conflicts or active_conflicts:
                 raise DisplayConnectionConflict(
-                    'The connector argument was configured outside topCEC and will not be removed.')
+                    'Existing connector-specific video configuration conflicts '
+                    'with removal; topCEC did not modify it.')
+            if not managed and not allow_external_removal:
+                raise DisplayConnectionConflict(
+                    'The connector argument was configured outside topCEC. '
+                    'Explicit confirmation is required before removing it.')
             if not capability.mutable:
                 raise DisplayConnectionUnsupported(capability.message)
             self.backend.mutate('delete', connector)

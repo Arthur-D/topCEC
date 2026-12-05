@@ -369,8 +369,8 @@ class GuiBackend(QObject):
                 'Display connector state is still being read from the host.'),
         }
 
-    @Slot(str, bool)
-    def setKeepDisplayConnected(self, display, enabled):
+    @Slot(str, bool, bool)
+    def setKeepDisplayConnected(self, display, enabled, remove_external=False):
         if self._keep_display_operation_in_flight:
             return
         if self._settings_in_flight:
@@ -395,10 +395,15 @@ class GuiBackend(QObject):
         self._keep_display_action_message = (
             'Checking and changing the persistent display configuration.')
         self.keepDisplayChanged.emit()
+        self.changed.emit()
         self._async_call(
             interface, 'SetKeepDisplayConnected',
             self._keep_display_operation_reply,
-            json.dumps({'display': display, 'enabled': enabled}, sort_keys=True))
+            json.dumps({
+                'display': display,
+                'enabled': enabled,
+                'remove_external': remove_external,
+            }, sort_keys=True))
 
     def _set_keep_display_states(self, states):
         if not isinstance(states, list) or any(not isinstance(item, dict)
@@ -462,6 +467,7 @@ class GuiBackend(QObject):
             self._keep_display_action_message = (
                 'Could not change persistent display setting: ' + error)
             self.keepDisplayChanged.emit()
+            self.changed.emit()
             self._refresh_keep_display_status()
             return
         try:
@@ -479,6 +485,7 @@ class GuiBackend(QObject):
                 'Could not confirm persistent display setting: ' + str(error))
         finally:
             self.keepDisplayChanged.emit()
+            self.changed.emit()
 
     @Property(str, notify=equipmentChanged)
     def equipmentMessage(self):
