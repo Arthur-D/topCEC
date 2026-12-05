@@ -3654,6 +3654,9 @@ class GuiChecks(unittest.TestCase):
             encoding='utf-8')
         self.assertIn('app-id: net.local.topcec', manifest)
         self.assertIn('--talk-name=net.local.CecActivity', manifest)
+        self.assertIn(
+            'cec-tv/display_connection.py /app/lib/topcec/display_connection.py',
+            manifest)
         self.assertNotIn('base: io.qt.PySide.BaseApp', manifest)
         self.assertIn('runtime-version: "6.11"', manifest)
         self.assertIn('packaging/flatpak/pyside.yml', manifest)
