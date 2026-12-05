@@ -391,6 +391,8 @@ class GuiBackend(QObject):
                 'Persistent display connector settings require the topCEC host service.')
             self.keepDisplayChanged.emit()
             return
+        self._keep_display_status_generation += 1
+        self._keep_display_status_in_flight = False
         self._keep_display_operation_in_flight = True
         self._keep_display_action_message = (
             'Checking and changing the persistent display configuration.')

@@ -80,6 +80,66 @@ class TestPower(monitor.CecPower):
 
 
 class LiveSettingsChecks(unittest.TestCase):
+    def test_keep_display_status_waits_for_active_configuration(self):
+        inventory = {
+            'outputs': [{
+                'path': 'HDMI-A-2', 'label': 'TV', 'connector': 'HDMI-A-2',
+            }],
+            'adapters': [], 'inputs': [], 'errors': [], 'apps': [],
+            'apps_error': None,
+        }
+        manager = Mock()
+        manager.backend.capability.return_value = SimpleNamespace(
+            supported=True, mutable=True, message='rpm-ostree')
+        manager.status_snapshot.return_value = SimpleNamespace(
+            active=[], pending=['video=HDMI-A-2:e'],
+            active_error=None, pending_error=None)
+        change_started = Event()
+        finish_change = Event()
+
+        def change(*args):
+            change_started.set()
+            self.assertTrue(finish_change.wait(2), 'Test did not release operation')
+            return {'operation': 'append', 'managed': True}
+
+        manager.change.side_effect = change
+        manager.inspect.return_value = {
+            'connector': 'HDMI-A-2', 'state': 'enabled-restart-required',
+            'active': False, 'pending': True, 'mutable': True,
+            'desired': True, 'managed': True, 'message': 'Enabled — restart required.',
+        }
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(monitor, 'KernelArgumentManager',
+                             return_value=manager):
+            path = Path(directory) / 'config.json'
+
+            def scenario(context):
+                context.callbacks[500]()
+                context.workers[-1].poll.return_value = 0
+                context.callbacks[500]()
+                operation_complete = Event()
+                operation_reply = Mock(side_effect=lambda _value: operation_complete.set())
+                operation_fail = Mock(side_effect=lambda _error: operation_complete.set())
+                context.receiver.SetKeepDisplayConnected(json.dumps({
+                    'display': 'HDMI-A-2', 'enabled': True,
+                }), operation_reply, operation_fail)
+                self.assertTrue(change_started.wait(2), 'Display operation did not start')
+
+                status_complete = Event()
+                status_reply = Mock(side_effect=lambda _value: status_complete.set())
+                status_fail = Mock(side_effect=lambda _error: status_complete.set())
+                context.receiver.GetKeepDisplayStatus(status_reply, status_fail)
+                self.assertFalse(status_complete.wait(0.05))
+                status_fail.assert_not_called()
+
+                finish_change.set()
+                self.assertTrue(operation_complete.wait(2), 'Operation D-Bus reply timed out')
+                self.assertTrue(status_complete.wait(2), 'Status D-Bus reply timed out')
+                operation_fail.assert_not_called()
+                status_fail.assert_not_called()
+
+            self.run_service(path, scenario, inventory=inventory)
+
     def test_keep_display_operation_runs_on_host_and_persists_ownership(self):
         inventory = {
             'outputs': [{
