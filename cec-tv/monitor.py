@@ -36,7 +36,8 @@ from firefox_media import (PIP_CAPTION, FirefoxPiPScan, FirefoxWebExtensionProvi
                            is_firefox_executable, scan_firefox_pip)
 from chromium_media import BROWSERS, ChromiumMedia, browser_key, metadata_browser
 from standby_apps import (InhibitionHistory, PlasmaInhibitions, decode_windows,
-                          forced_inhibitions, is_screen_inhibition, matching_inhibitions,
+                          evaluate_inhibitions, fallback_inhibition_id,
+                          fallback_policy_apps, forced_inhibitions, is_screen_inhibition,
                           observed_apps)
 from providers import ActivityProvider as ActivityProviderContract
 from providers import CecBackend, MediaProvider as MediaProviderContract
@@ -968,6 +969,7 @@ def run(args, *, activity_provider_factory=None, media_provider=None,
     scan_error = 'Waiting for the first AT-SPI scan'
     previous_status = None
     previous_unknown_status = []
+    previous_allowed_fallbacks = []
     warning_reported = False
     previous_playback = False
     status_snapshot = {
@@ -1474,13 +1476,32 @@ def run(args, *, activity_provider_factory=None, media_provider=None,
                 'installed_apps': equipment_snapshot.get('apps'),
                 'installed_apps_error': equipment_snapshot.get(
                     'apps_error', 'Installed app discovery has not completed'),
-                'observed_apps': observed_apps(
-                    inhibition_history.names, equipment_snapshot.get('apps') or []),
-                'active_inhibitor_apps': observed_apps(
-                    [request['app'] for request in plasma_inhibitions.requests
-                     if is_screen_inhibition(request) and request['app'].strip()
-                     and plasma_inhibitions.health(time.monotonic()) is None],
-                    equipment_snapshot.get('apps') or []),
+                'observed_apps': [
+                    *observed_apps(
+                        inhibition_history.names, equipment_snapshot.get('apps') or []),
+                    *fallback_policy_apps([
+                        *runtime_config['idle_inhibition_apps'],
+                        *runtime_config['idle_inhibition_exceptions'],
+                        *runtime_config['force_inhibition_apps'],
+                        *(fallback_inhibition_id(request)
+                          for request in plasma_inhibitions.requests
+                          if is_screen_inhibition(request)
+                          and fallback_inhibition_id(request) is not None),
+                    ]),
+                ],
+                'active_inhibitor_apps': [
+                    *observed_apps(
+                        [request['app'] for request in plasma_inhibitions.requests
+                         if is_screen_inhibition(request) and request['app'].strip()
+                         and plasma_inhibitions.health(time.monotonic()) is None],
+                        equipment_snapshot.get('apps') or []),
+                    *fallback_policy_apps(
+                        fallback_inhibition_id(request)
+                        for request in plasma_inhibitions.requests
+                        if is_screen_inhibition(request)
+                        and fallback_inhibition_id(request) is not None
+                        and plasma_inhibitions.health(time.monotonic()) is None),
+                ],
                 'inhibition_history_error': inhibition_history.error,
             }, sort_keys=True)
 
@@ -1672,7 +1693,7 @@ def run(args, *, activity_provider_factory=None, media_provider=None,
         nonlocal worker, worker_started, next_scan, frames, scan_stamp
         nonlocal worker_labels, worker_generation
         nonlocal scan_error, previous_status, warning_reported, previous_playback
-        nonlocal previous_unknown_status
+        nonlocal previous_unknown_status, previous_allowed_fallbacks
         nonlocal startup_error, selector
         plasma_inhibitions.poll(time.monotonic())
         inhibition_history.observe(plasma_inhibitions.requests, time.monotonic())
@@ -1829,13 +1850,13 @@ def run(args, *, activity_provider_factory=None, media_provider=None,
             if runtime_config['firefox_audio_blocks_standby'] and media_outputs:
                 firefox_audio_error = firefox_audio_error or mapping_error
             inhibition_error = plasma_inhibitions.health(now)
-            blocking_apps = matching_inhibitions(
+            blocking_apps, allowed_fallback_apps = evaluate_inhibitions(
                 plasma_inhibitions.requests if inhibition_error is None else [],
                 runtime_config['idle_inhibition_exceptions'],
                 equipment_snapshot.get('apps') or [], app_windows,
                 app_windows_stamp is not None
                 and now - app_windows_stamp <= mapping.ttl,
-                media_outputs)
+                media_outputs, runtime_config['force_inhibition_apps'])
             blocking_apps.extend(forced_inhibitions(
                 runtime_config['force_inhibition_apps'], equipment_snapshot.get('apps') or [],
                 app_windows, app_windows_stamp is not None
@@ -1850,8 +1871,9 @@ def run(args, *, activity_provider_factory=None, media_provider=None,
             if allow_unknown_app_status:
                 blocking_apps = [
                     item for item in blocking_apps
-                    if not item.get('identityUnknown')
-                    and not item.get('locationUnknown')]
+                    if (item.get('forcePolicy')
+                        or (not item.get('identityUnknown')
+                            and not item.get('locationUnknown')))]
             video_enabled = runtime_config['firefox_video_blocks_standby'] and media_outputs
             pip_windows = []
             if video_enabled and mapping.health(now, required=True) is None:
@@ -1954,6 +1976,13 @@ def run(args, *, activity_provider_factory=None, media_provider=None,
                     'FAIL-SAFE cleared; monitoring restored')
                 previous_status = reason
             unique_unknown_statuses = list(dict.fromkeys(unknown_app_statuses))
+            fallback_allow_messages = list(dict.fromkeys(
+                item['app'] + ' — ' + item['reason']
+                for item in allowed_fallback_apps))
+            if fallback_allow_messages != previous_allowed_fallbacks:
+                for message in fallback_allow_messages:
+                    log('App standby allowed by fallback policy: ' + message)
+                previous_allowed_fallbacks = fallback_allow_messages
             if unique_unknown_statuses != previous_unknown_status:
                 if unique_unknown_statuses:
                     outcome = ('allowed by setting'
@@ -1988,6 +2017,7 @@ def run(args, *, activity_provider_factory=None, media_provider=None,
                 'chromium_audio_errors': browser_errors,
                 'chromium_video_errors': browser_video_errors,
                 'blocking_apps': blocking_apps,
+                'allowed_inhibitor_apps': allowed_fallback_apps,
                 'unknown_app_statuses': unique_unknown_statuses,
                 'unknown_app_status_allows_standby': (
                     allow_unknown_app_status and bool(unique_unknown_statuses)),
@@ -2692,7 +2722,7 @@ def self_test():
                 'identityUnknown': False, 'locationUnknown': False,
             }
             with patch.dict(globals(), {
-                    'matching_inhibitions': Mock(return_value=[blocker])}):
+                    'evaluate_inhibitions': Mock(return_value=([blocker], []))}):
                 result = self.run_monitor_steps(
                     [], input_error=PermissionError(13, 'Permission denied'))
 

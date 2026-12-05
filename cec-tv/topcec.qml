@@ -1919,7 +1919,7 @@ Kirigami.ApplicationWindow {
                                 text: (topcec.automaticIdleInhibition
                                     ? "Active Plasma screen-idle requests can keep the TV on. Check Allow standby to make an exception for an app."
                                     : "Turn off Allow standby to honor an app's Plasma screen-idle request. Update the host service to honor these requests by default.")
-                                    + " Force block standby keeps the TV on while the app has a window on a selected display. These options control TV standby only."
+                                    + " Unidentified PowerDevil requests appear by inhibition type and reason. Force block standby keeps the TV on while a named app has a window on a selected display, or while the exact unidentified request is active. These options control TV standby only."
                             }
                             CopyableCheckBox {
                                 id: allowUnknownAppStatus
@@ -1967,7 +1967,7 @@ Kirigami.ApplicationWindow {
                                 text: appSearch.text.trim().length > 0
                                     ? (showAllApps.checked ? "No installed apps match this search."
                                         : "No apps currently requesting screen inhibition match this search.")
-                                    : "No apps have requested idle inhibition yet. Show all installed apps to choose one."
+                                    : "No apps or unidentified requests are currently blocking screen standby. Show all installed apps to choose one."
                             }
                             ListView {
                                 id: appList
