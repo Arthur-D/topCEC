@@ -28,6 +28,9 @@ from configuration import (
     DEFAULT_CONFIG, SCHEMA_VERSION, default_config_path, load_config, merge_cli, save_config,
     validate_config, mouse_outputs,
 )
+from display_connection import (
+    DisplayConnectionError, KernelArgumentManager, identify_connector, validate_connector,
+)
 from firefox_media import (PIP_CAPTION, FirefoxPiPScan, FirefoxWebExtensionProvider,
                            is_firefox_executable, scan_firefox_pip)
 from chromium_media import BROWSERS, ChromiumMedia
@@ -958,6 +961,9 @@ def run(args, *, activity_provider_factory=None, media_provider=None,
         'axis_deadzone_percent': args.axis_deadzone_percent,
         'rz_deadzone_percent': args.rz_deadzone_percent,
         'device_axis_deadzones': getattr(args, 'device_axis_deadzones', {}),
+        'keep_display_connected': getattr(args, 'keep_display_connected', []),
+        'keep_display_connected_managed': getattr(
+            args, 'keep_display_connected_managed', []),
     })
     startup_error = None
     equipment_snapshot = {
@@ -967,6 +973,7 @@ def run(args, *, activity_provider_factory=None, media_provider=None,
     equipment_worker = None
     equipment_output = None
     equipment_started = equipment_next = 0.0
+    keep_display_manager = KernelArgumentManager()
     app_windows = []
     app_windows_stamp = None
 
@@ -1175,6 +1182,108 @@ def run(args, *, activity_provider_factory=None, media_provider=None,
         return saved
 
     browser_setup_lock = threading.Lock()
+    keep_display_lock = threading.Lock()
+
+    def keep_display_status():
+        displays = []
+        for output in equipment_snapshot.get('outputs', []):
+            if not isinstance(output, dict) or not isinstance(output.get('path'), str):
+                continue
+            connector = output.get('connector')
+            displays.append({
+                'output': output['path'],
+                'label': output.get('label', output['path']),
+                'connector': connector if isinstance(connector, str) else '',
+                'connector_error': str(output.get('connector_error', '')),
+            })
+        for connector in runtime_config['keep_display_connected']:
+            if not any(item['connector'] == connector for item in displays):
+                displays.append({
+                    'output': connector, 'label': connector + ' (not detected)',
+                    'connector': connector,
+                    'connector_error': '',
+                })
+        capability = keep_display_manager.backend.capability()
+        snapshot = None
+        snapshot_error = None
+        if capability.supported:
+            try:
+                snapshot = keep_display_manager.snapshot()
+            except DisplayConnectionError as error:
+                snapshot_error = str(error)
+        desired = set(runtime_config['keep_display_connected'])
+        managed = set(runtime_config['keep_display_connected_managed'])
+        states = []
+        for display in displays:
+            connector = display['connector']
+            if not connector:
+                state = {
+                    'state': 'unavailable', 'active': False, 'pending': False,
+                    'mutable': False,
+                    'message': display['connector_error']
+                    or 'The DRM connector could not be identified safely.',
+                }
+            elif snapshot_error:
+                state = {
+                    'connector': connector, 'state': 'error',
+                    'active': False, 'pending': False, 'mutable': capability.mutable,
+                    'message': snapshot_error,
+                }
+            else:
+                state = keep_display_manager.inspect(
+                    connector, connector in desired, connector in managed,
+                    snapshot=snapshot)
+            states.append({**display, **state})
+        return states
+
+    def set_keep_display_connected(payload):
+        if not isinstance(payload, dict) or set(payload) != {'display', 'enabled'}:
+            raise ValueError('Invalid display connection request')
+        display = payload['display']
+        enabled = payload['enabled']
+        if not isinstance(display, str) or not display.strip() or type(enabled) is not bool:
+            raise ValueError('Invalid display connection request')
+        output = next((
+            item for item in equipment_snapshot.get('outputs', [])
+            if isinstance(item, dict)
+            and (item.get('path') == display or item.get('connector') == display)
+        ), None)
+        if output and isinstance(output.get('connector'), str):
+            connector = validate_connector(output['connector'])
+        elif output and output.get('connector_error'):
+            raise RuntimeError(str(output['connector_error']))
+        else:
+            connector = identify_connector(display)
+        was_managed = connector in runtime_config['keep_display_connected_managed']
+        change = keep_display_manager.change(connector, enabled, was_managed)
+        desired = set(runtime_config['keep_display_connected'])
+        owned = set(runtime_config['keep_display_connected_managed'])
+        if enabled:
+            desired.add(connector)
+        else:
+            desired.discard(connector)
+        if change['managed']:
+            owned.add(connector)
+        else:
+            owned.discard(connector)
+        try:
+            updated = save_config(config_path, {
+                'schema_version': SCHEMA_VERSION,
+                **runtime_config,
+                'keep_display_connected': sorted(desired),
+                'keep_display_connected_managed': sorted(owned),
+            })
+        except (OSError, ValueError) as error:
+            if change['operation']:
+                raise RuntimeError(
+                    'Kernel arguments changed, but topCEC could not record ownership: '
+                    f'{error}. Recheck the display state before retrying.') from error
+            raise
+        runtime_config.clear()
+        runtime_config.update(updated)
+        log('Display connector setting saved: '
+            + connector + (' enabled' if enabled else ' disabled'))
+        return updated
 
     class Receiver(dbus.service.Object):
         @dbus.service.method('net.local.CecActivity', in_signature='s', out_signature='')
@@ -1282,6 +1391,67 @@ def run(args, *, activity_provider_factory=None, media_provider=None,
         @dbus.service.method('net.local.CecActivity', in_signature='', out_signature='s')
         def GetEquipment(self):
             return json.dumps(equipment_snapshot, sort_keys=True)
+
+        @dbus.service.method('net.local.CecActivity', in_signature='', out_signature='s',
+                             async_callbacks=('reply', 'fail'))
+        def GetKeepDisplayStatus(self, reply, fail):
+            if not keep_display_lock.acquire(blocking=False):
+                fail(dbus.DBusException(
+                    'A display connector configuration operation is already in progress.'))
+                return
+
+            def work():
+                try:
+                    result = json.dumps(keep_display_status())
+                except (DisplayConnectionError, OSError, RuntimeError, ValueError) as error:
+                    GLib.idle_add(lambda: (
+                        fail(dbus.DBusException('Display connector status failed: '
+                                                + str(error))), False)[1])
+                else:
+                    GLib.idle_add(lambda: (reply(result), False)[1])
+                finally:
+                    keep_display_lock.release()
+
+            try:
+                threading.Thread(target=work, daemon=True).start()
+            except RuntimeError as error:
+                keep_display_lock.release()
+                fail(dbus.DBusException(
+                    'Could not start display connector status read: ' + str(error)))
+
+        @dbus.service.method('net.local.CecActivity', in_signature='s', out_signature='s',
+                             async_callbacks=('reply', 'fail'))
+        def SetKeepDisplayConnected(self, serialized_request, reply, fail):
+            if not keep_display_lock.acquire(blocking=False):
+                fail(dbus.DBusException(
+                    'A display connector configuration operation is already in progress.'))
+                return
+
+            def work():
+                try:
+                    request = json.loads(str(serialized_request))
+                    config = set_keep_display_connected(request)
+                    result = json.dumps({
+                        'accepted': True,
+                        'config': {'schema_version': SCHEMA_VERSION, **config},
+                        'states': keep_display_status(),
+                    }, sort_keys=True)
+                except (DisplayConnectionError, OSError, RuntimeError, TypeError,
+                        ValueError, json.JSONDecodeError) as error:
+                    message = str(error)
+                    log('Display connector setting failed: ' + message)
+                    GLib.idle_add(lambda: (fail(dbus.DBusException(message)), False)[1])
+                else:
+                    GLib.idle_add(lambda: (reply(result), False)[1])
+                finally:
+                    keep_display_lock.release()
+
+            try:
+                threading.Thread(target=work, daemon=True).start()
+            except RuntimeError as error:
+                keep_display_lock.release()
+                fail(dbus.DBusException(
+                    'Could not start display connector configuration: ' + str(error)))
 
         @dbus.service.method('net.local.CecActivity', in_signature='s', out_signature='s',
                              async_callbacks=('reply', 'fail'))
@@ -2690,6 +2860,9 @@ def main():
     args.force_inhibition_apps = config['force_inhibition_apps']
     args.allow_standby_on_unknown_app_status = config[
         'allow_standby_on_unknown_app_status']
+    args.keep_display_connected = config['keep_display_connected']
+    args.keep_display_connected_managed = config[
+        'keep_display_connected_managed']
     args.mute_label = config['mute_labels']
     args.cec = config['cec_enabled']
     args.cec_port = config['cec_port']

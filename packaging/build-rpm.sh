@@ -21,7 +21,7 @@ mkdir -p "$ARCHIVE_ROOT/cec-tv" "$ARCHIVE_ROOT/packaging" \
     "$ARCHIVE_ROOT/firefox-extension" "$ARCHIVE_ROOT/chromium-extension"
 for file in \
     activity.js activity_policy.py cec-kde-settings.py cec-power-command.py \
-    cec_power_state.py configuration.py equipment.py firefox_media.py chromium_media.py standby_apps.py firefox-native-host.py chromium-native-host.py \
+    cec_power_state.py configuration.py display_connection.py equipment.py firefox_media.py chromium_media.py standby_apps.py firefox-native-host.py chromium-native-host.py \
     native_messaging.py firefox.js monitor.py providers.py \
     start.py topcec_gui.py topcec.qml net.local.topcec.svg; do
     install -m 0644 "$SOURCE_DIR/cec-tv/$file" "$ARCHIVE_ROOT/cec-tv/$file"
@@ -30,9 +30,11 @@ for file in LICENSE README.md PACKAGING.md RELEASE-AUDIT.md PROVENANCE.md; do
     install -m 0644 "$SOURCE_DIR/$file" "$ARCHIVE_ROOT/$file"
 done
 for file in topcec.service topcec-gui topcec-gui.desktop \
-    net.local.topcec.media.json setup-chromium-extension.py; do
+    net.local.topcec.media.json net.local.topcec.kargs.policy setup-chromium-extension.py; do
     install -m 0644 "$SOURCE_DIR/packaging/$file" "$ARCHIVE_ROOT/packaging/$file"
 done
+install -m 0755 "$SOURCE_DIR/cec-tv/topcec-kargs-helper.py" \
+    "$ARCHIVE_ROOT/cec-tv/topcec-kargs-helper.py"
 for file in manifest.json background.js video.js; do
     install -m 0644 "$SOURCE_DIR/firefox-extension/$file" \
         "$ARCHIVE_ROOT/firefox-extension/$file"

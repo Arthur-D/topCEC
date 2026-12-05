@@ -34,6 +34,61 @@ class GuiChecks(unittest.TestCase):
         return QQmlExpression(engine.rootContext(), window,
                               f'appChoicesList.itemAtIndex({index})').evaluate()[0]
 
+    def test_keep_display_setting_reports_host_state_and_authentication_failure(self):
+        app = QGuiApplication.instance() or QGuiApplication([])
+        backend = GuiBackend(dbus_only=True)
+        backend._connection_state = 'connected'
+        backend._service_status = 'running'
+        output = {'path': 'HDMI-A-2', 'label': 'TV',
+                  'connector': 'HDMI-A-2'}
+        backend._set_equipment({
+            'outputs': [output], 'adapters': [], 'inputs': [], 'errors': [],
+        }, '')
+        backend._set_keep_display_states([{
+            'output': 'HDMI-A-2', 'connector': 'HDMI-A-2',
+            'state': 'disabled', 'active': False, 'pending': False,
+            'mutable': True, 'message': 'Disabled.',
+        }])
+        engine = QQmlApplicationEngine()
+        engine.rootContext().setContextProperty('topcec', backend)
+        engine.load(QUrl.fromLocalFile(str(ROOT / 'cec-tv/topcec.qml')))
+        window = engine.rootObjects()[0]
+        window.show()
+        window.setProperty('currentSection', 1)
+        QTest.qWait(50)
+        repeater = window.findChild(QObject, 'keepDisplayChoices')
+        self.assertIsNotNone(repeater)
+        self.assertEqual(repeater.property('count'), 1)
+        engine.rootContext().setContextProperty('keepDisplayList', repeater)
+        row = QQmlExpression(
+            engine.rootContext(), window,
+            'keepDisplayList.itemAt(0)').evaluate()[0]
+        toggle = row.findChild(QObject, 'keepDisplay:HDMI-A-2')
+        status = row.findChild(QObject, 'keepDisplayStatus:HDMI-A-2')
+        self.assertTrue(toggle.property('enabled'))
+        self.assertFalse(toggle.property('checked'))
+        self.assertTrue(status.property('text').startswith('Disabled:'))
+
+        requests = []
+        interface = Mock(isValid=Mock(return_value=True))
+        with patch.object(backend, '_service_interface', return_value=interface), \
+                patch.object(backend, '_async_call',
+                             side_effect=lambda _, method, callback, *args:
+                             requests.append((method, callback, args))):
+            QMetaObject.invokeMethod(toggle, 'click')
+            self.assertEqual(len(requests), 1)
+            method, callback, arguments = requests.pop()
+            self.assertEqual(method, 'SetKeepDisplayConnected')
+            self.assertEqual(json.loads(arguments[0]), {
+                'display': 'HDMI-A-2', 'enabled': True})
+            callback(topcec_gui.QDBusMessage.createError(
+                'net.local.CecActivity.Error',
+                'Administrator authentication was cancelled.'))
+            self.assertIn('cancelled', backend.actionMessage)
+            self.assertFalse(toggle.property('checked'))
+            self.assertFalse(backend.keepDisplayBusy)
+        engine.deleteLater()
+
     def test_settings_are_saved_automatically_after_changes(self):
         app = QGuiApplication.instance() or QGuiApplication([])
         backend = GuiBackend(dbus_only=True)

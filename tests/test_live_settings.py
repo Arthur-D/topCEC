@@ -6,6 +6,7 @@ from contextlib import nullcontext
 from pathlib import Path
 import sys
 import tempfile
+from threading import Event
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -79,6 +80,55 @@ class TestPower(monitor.CecPower):
 
 
 class LiveSettingsChecks(unittest.TestCase):
+    def test_keep_display_operation_runs_on_host_and_persists_ownership(self):
+        inventory = {
+            'outputs': [{
+                'path': 'HDMI-A-2', 'label': 'TV', 'connector': 'HDMI-A-2',
+            }],
+            'adapters': [], 'inputs': [], 'errors': [], 'apps': [],
+            'apps_error': None,
+        }
+        manager = Mock()
+        manager.backend.capability.return_value = SimpleNamespace(
+            supported=True, mutable=True, message='rpm-ostree')
+        manager.snapshot.return_value = ([], ['video=HDMI-A-2:e'])
+        manager.change.return_value = {'operation': 'append', 'managed': True}
+        manager.inspect.return_value = {
+            'connector': 'HDMI-A-2', 'state': 'enabled-restart-required',
+            'active': False, 'pending': True, 'mutable': True,
+            'desired': True, 'managed': True, 'message': 'Enabled — restart required.',
+        }
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(monitor, 'KernelArgumentManager',
+                             return_value=manager):
+            path = Path(directory) / 'config.json'
+
+            def scenario(context):
+                context.callbacks[500]()
+                context.workers[-1].poll.return_value = 0
+                context.callbacks[500]()
+                complete = Event()
+                reply = Mock(side_effect=lambda _value: complete.set())
+                fail = Mock(side_effect=lambda _error: complete.set())
+                context.receiver.SetKeepDisplayConnected(json.dumps({
+                    'display': 'HDMI-A-2', 'enabled': True,
+                }), reply, fail)
+                self.assertTrue(complete.wait(2), 'Host D-Bus reply timed out')
+                fail.assert_not_called()
+                result = json.loads(reply.call_args.args[0])
+                self.assertTrue(result['accepted'])
+                self.assertEqual(
+                    result['config']['keep_display_connected'], ['HDMI-A-2'])
+                self.assertEqual(
+                    result['config']['keep_display_connected_managed'], ['HDMI-A-2'])
+                self.assertEqual(
+                    result['states'][0]['state'], 'enabled-restart-required')
+                self.assertEqual(load_config(path)['keep_display_connected'],
+                                 ['HDMI-A-2'])
+                manager.change.assert_called_once_with('HDMI-A-2', True, False)
+
+            self.run_service(path, scenario, inventory=inventory)
+
     def test_kde_timeout_uses_fallback_on_read_error_and_recovers(self):
         timer = Mock()
         settings = monitor.KdeTimeout()
@@ -192,7 +242,9 @@ class LiveSettingsChecks(unittest.TestCase):
                                Interface=lambda *args: plasma_interface)
         loop = Mock()
         loop.run.side_effect = lambda: scenario(context)
-        glib = SimpleNamespace(MainLoop=lambda: loop, timeout_add=timeout_add)
+        glib = SimpleNamespace(
+            MainLoop=lambda: loop, timeout_add=timeout_add,
+            idle_add=lambda callback: (callback(), 1)[1])
         modules = {
             'dbus': dbus, 'dbus.service': service, 'dbus.mainloop': SimpleNamespace(),
             'dbus.mainloop.glib': SimpleNamespace(DBusGMainLoop=Mock()),

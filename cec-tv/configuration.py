@@ -6,6 +6,8 @@ import os
 from pathlib import Path
 import tempfile
 
+from display_connection import validate_connector
+
 SCHEMA_VERSION = 1
 CHROMIUM_BROWSERS = ('chromium', 'chrome', 'brave', 'edge', 'vivaldi')
 DEFAULT_CONFIG = {
@@ -32,6 +34,8 @@ DEFAULT_CONFIG = {
     'axis_deadzone_percent': 0.0,
     'rz_deadzone_percent': 0.0,
     'device_axis_deadzones': {},
+    'keep_display_connected': [],
+    'keep_display_connected_managed': [],
 }
 
 
@@ -118,6 +122,21 @@ def validate_config(value):
                     or type(number) not in (int, float) or not math.isfinite(number)
                     or not 0 <= number <= 25):
                 raise ValueError('Invalid device axis deadzone')
+    for key in ('keep_display_connected', 'keep_display_connected_managed'):
+        connectors = config[key]
+        if (not isinstance(connectors, list)
+                or any(not isinstance(connector, str) for connector in connectors)
+                or len(set(connectors)) != len(connectors)):
+            raise ValueError(f'{key} must be an array of unique DRM connector names')
+        try:
+            for connector in connectors:
+                validate_connector(connector)
+        except ValueError as error:
+            raise ValueError(f'{key}: {error}') from error
+    if not set(config['keep_display_connected_managed']) <= set(
+            config['keep_display_connected']):
+        raise ValueError(
+            'keep_display_connected_managed must be a subset of keep_display_connected')
     return config
 
 
