@@ -127,7 +127,102 @@ class LiveSettingsChecks(unittest.TestCase):
                     result['states'][0]['state'], 'enabled-restart-required')
                 self.assertEqual(load_config(path)['keep_display_connected'],
                                  ['HDMI-A-2'])
-                manager.change.assert_called_once_with('HDMI-A-2', True, False)
+                manager.change.assert_called_once_with(
+                    'HDMI-A-2', True, False, False)
+
+            self.run_service(path, scenario, inventory=inventory)
+
+    def test_external_keep_display_removal_requires_and_persists_confirmation(self):
+        inventory = {
+            'outputs': [{
+                'path': 'HDMI-A-2', 'label': 'TV', 'connector': 'HDMI-A-2',
+            }],
+            'adapters': [], 'inputs': [], 'errors': [], 'apps': [],
+            'apps_error': None,
+        }
+        manager = Mock()
+        manager.backend.capability.return_value = SimpleNamespace(
+            supported=True, mutable=True, message='rpm-ostree')
+        manager.status_snapshot.return_value = SimpleNamespace(
+            active=['video=HDMI-A-2:e'],
+            pending=['video=HDMI-A-2:e'],
+            active_error=None, pending_error=None)
+        manager.change.return_value = {'operation': 'delete', 'managed': False}
+        manager.inspect.return_value = {
+            'connector': 'HDMI-A-2', 'state': 'enabled',
+            'active': True, 'pending': True, 'mutable': True,
+            'desired': False, 'managed': False, 'external': True,
+            'message': 'Enabled and active (configured outside topCEC).',
+        }
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(monitor, 'KernelArgumentManager',
+                             return_value=manager):
+            path = Path(directory) / 'config.json'
+
+            def scenario(context):
+                context.callbacks[500]()
+                context.workers[-1].poll.return_value = 0
+                context.callbacks[500]()
+                complete = Event()
+                reply = Mock(side_effect=lambda _value: complete.set())
+                fail = Mock(side_effect=lambda _error: complete.set())
+                context.receiver.SetKeepDisplayConnected(json.dumps({
+                    'display': 'HDMI-A-2',
+                    'enabled': False,
+                    'remove_external': True,
+                }), reply, fail)
+                self.assertTrue(complete.wait(2), 'Host D-Bus reply timed out')
+                fail.assert_not_called()
+                manager.change.assert_called_once_with(
+                    'HDMI-A-2', False, False, True)
+
+                states_complete = Event()
+                states_reply = Mock(side_effect=lambda _value: states_complete.set())
+                states_fail = Mock(side_effect=lambda _error: states_complete.set())
+                context.receiver.GetKeepDisplayStatus(states_reply, states_fail)
+                self.assertTrue(
+                    states_complete.wait(2), 'Host status D-Bus reply timed out')
+                states_fail.assert_not_called()
+
+            self.run_service(path, scenario, inventory=inventory)
+
+    def test_external_kernel_argument_is_reported_without_detected_output(self):
+        inventory = {
+            'outputs': [], 'adapters': [], 'inputs': [], 'errors': [],
+            'apps': [], 'apps_error': None,
+        }
+        manager = Mock()
+        manager.backend.capability.return_value = SimpleNamespace(
+            supported=True, mutable=True, message='rpm-ostree')
+        manager.status_snapshot.return_value = SimpleNamespace(
+            active=['video=DP-1:e'], pending=['video=DP-1:e'],
+            active_error=None, pending_error=None)
+        manager.inspect.return_value = {
+            'connector': 'DP-1', 'state': 'enabled',
+            'active': True, 'pending': True, 'mutable': True,
+            'desired': False, 'managed': False, 'external': True,
+            'message': 'Enabled and active (configured outside topCEC).',
+        }
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(monitor, 'KernelArgumentManager',
+                             return_value=manager):
+            path = Path(directory) / 'config.json'
+
+            def scenario(context):
+                context.callbacks[500]()
+                context.workers[-1].poll.return_value = 0
+                context.callbacks[500]()
+                complete = Event()
+                reply = Mock(side_effect=lambda _value: complete.set())
+                fail = Mock(side_effect=lambda _error: complete.set())
+                context.receiver.GetKeepDisplayStatus(reply, fail)
+                self.assertTrue(complete.wait(2), 'Host D-Bus reply timed out')
+                fail.assert_not_called()
+                states = json.loads(reply.call_args.args[0])
+                self.assertEqual(len(states), 1)
+                self.assertEqual(states[0]['connector'], 'DP-1')
+                self.assertTrue(states[0]['external'])
+                manager.inspect.assert_called_once()
 
             self.run_service(path, scenario, inventory=inventory)
 
@@ -504,6 +599,25 @@ class LiveSettingsChecks(unittest.TestCase):
                 context.workers[-1].kill.assert_called_once()
                 self.assertEqual(json.loads(receiver.GetStatus())['scan_status'],
                                  'Firefox audio detection disabled')
+
+            self.run_service(path, scenario)
+
+    def test_repeated_window_snapshot_errors_are_logged_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'config.json'
+
+            def scenario(context):
+                receiver = context.receiver
+                receiver.Report('Desktop-snapshot: not-json')
+                receiver.Report('Desktop-snapshot: not-json')
+                messages = [entry['message']
+                            for entry in json.loads(receiver.GetStatus())['event_log']]
+                self.assertEqual(sum(
+                    message.startswith('Browser window snapshot unavailable:')
+                    for message in messages), 1)
+                self.assertEqual(sum(
+                    message.startswith('Firefox window snapshot unavailable:')
+                    for message in messages), 1)
 
             self.run_service(path, scenario)
 
