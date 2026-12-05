@@ -120,6 +120,82 @@ class TestPower(monitor.CecPower):
 
 
 class LiveSettingsChecks(unittest.TestCase):
+    def test_pointer_suppression_log_aggregates_stable_conditions(self):
+        now = 0.0
+        messages = []
+        suppression = monitor.PointerSuppressionLog(
+            messages.append, lambda: now, max_entries=4)
+
+        def report(age, coordinate, identity='event-one'):
+            suppression.suppress(
+                'pointer activity on', 'HDMI-A-2',
+                'originating input device excluded (Virtual Mouse)', identity,
+                f"pointer source: Virtual Mouse (resolved {identity!r}, high confidence)",
+                f'Wakeup suppressed: pointer at ({coordinate}, {coordinate}); {age} ms')
+
+        report(3, 10)
+        now = 1
+        report(5, 20)
+        now = 59
+        report(9, 30)
+        self.assertEqual(len(messages), 1)
+
+        now = 60
+        report(11, 40)
+        self.assertEqual(len(messages), 2)
+        self.assertIn('3 additional reports suppressed', messages[-1])
+        self.assertNotIn('before report', messages[-1])
+        self.assertNotIn('(40, 40)', messages[-1])
+
+        now = 119
+        report(13, 50)
+        self.assertEqual(len(messages), 2)
+        now = 120
+        report(15, 60)
+        self.assertEqual(len(messages), 3)
+        self.assertIn('2 additional reports suppressed', messages[-1])
+
+    def test_pointer_suppression_log_bounds_alternating_conditions_and_resets(self):
+        now = 0.0
+        messages = []
+        suppression = monitor.PointerSuppressionLog(
+            messages.append, lambda: now, max_entries=4)
+
+        for number in range(100):
+            reason = ('pointer source unknown' if number % 3 == 0 else
+                      'pointer source ambiguous' if number % 3 == 1 else
+                      'originating input device excluded (Virtual Mouse)')
+            suppression.suppress(
+                'pointer crossing', 'HDMI-A-2', reason, f'event-{number % 20}',
+                f'source {number}', f'detail {number}')
+
+        self.assertLessEqual(len(suppression.entries), 4)
+        self.assertLessEqual(
+            sum(message.startswith('Wakeup suppressed:') or message.startswith('detail ')
+                for message in messages),
+            4)
+        self.assertIn('detail 0', messages)
+        self.assertIn('detail 1', messages)
+        self.assertIn('detail 2', messages)
+        now = 59
+        suppression.suppress(
+            'pointer crossing', 'HDMI-A-2', 'pointer source unknown', 'event-100',
+            'source 100', 'detail 100')
+        now = 60
+        suppression.suppress(
+            'pointer crossing', 'HDMI-A-2', 'pointer source unknown', 'event-101',
+            'source 101', 'detail 101')
+        self.assertTrue(any('KWin pointer suppression summary' in message
+                            for message in messages))
+        self.assertTrue(messages[-1].startswith('KWin pointer suppression summary:'))
+
+        suppression.clear()
+        self.assertEqual(suppression.entries, {})
+        suppression.suppress(
+            'pointer activity on', 'HDMI-A-2', 'pointer source unknown', None,
+            'pointer source: unknown', 'new selection condition')
+        self.assertEqual(messages[-1], 'new selection condition')
+
     def test_keep_display_status_waits_for_active_configuration(self):
         inventory = {
             'outputs': [{
@@ -367,7 +443,8 @@ class LiveSettingsChecks(unittest.TestCase):
                              unittest.mock.call(None, 22))
 
     def run_service(self, path, scenario, *, initial=None, fail_inputs=(), fail_adapter=None,
-                    plasma_timeout_seconds='unread', inventory=None):
+                    plasma_timeout_seconds='unread', inventory=None,
+                    debug_pointer_suppressions=False):
         config = {**DEFAULT_CONFIG, 'target_output': '/mock/output',
                   'devices': ['/mock/keyboard'], 'cec_port': '/mock/cec',
                   **(initial or {})}
@@ -468,7 +545,8 @@ class LiveSettingsChecks(unittest.TestCase):
                 'allow_standby_on_unknown_app_status'],
             axis_deadzone_percent=config['axis_deadzone_percent'],
             rz_deadzone_percent=config['rz_deadzone_percent'],
-            device_axis_deadzones=config['device_axis_deadzones'], config=str(path))
+            device_axis_deadzones=config['device_axis_deadzones'], config=str(path),
+            debug_pointer_suppressions=debug_pointer_suppressions)
         with patch.dict(sys.modules, modules), \
                 patch.object(monitor.selectors, 'DefaultSelector', side_effect=make_selector), \
                 patch.object(monitor.subprocess, 'Popen', side_effect=make_worker), \
@@ -585,10 +663,8 @@ class LiveSettingsChecks(unittest.TestCase):
                 power.activity.assert_not_called()
                 power.request.assert_not_called()
                 self.assertEqual(context.timer.last, 0)
-                self.assertTrue(any(
-                    'Wakeup suppressed: KWin pointer crossing HDMI-A-1 -> HDMI-A-2 '
-                    '| cursor (618, 548) -> (2313, 683); '
-                    'no mouse devices selected' in message
+                self.assertFalse(any(
+                    'Wakeup suppressed: KWin pointer' in message
                     for message in context.logs))
 
                 self.apply(
@@ -639,7 +715,11 @@ class LiveSettingsChecks(unittest.TestCase):
                 self.apply(receiver, devices=[])
                 context.now = 9
                 receiver.Report(incident)
+                receiver.Report(incident)
                 receiver.Report('Mouse-activity: HDMI-A-2')
+                self.assertFalse(any(
+                    'Wakeup suppressed: KWin pointer' in message
+                    for message in context.logs))
                 self.assertEqual(context.timer.last, 5)
                 self.assertEqual(power.activity.call_count, 1)
 
@@ -670,6 +750,48 @@ class LiveSettingsChecks(unittest.TestCase):
                     'devices': [], 'cec_enabled': True,
                     'target_output': 'HDMI-A-2',
                 })
+
+    def test_pointer_suppression_debug_logging_is_opt_in_and_rate_limited(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'config.json'
+            incident = (
+                'Mouse-crossing: HDMI-A-1 -> HDMI-A-2 | cursor '
+                '(618, 548) -> (2313, 683)')
+
+            def scenario(context):
+                context.pointer_sources.attribution = {
+                    'status': 'identified',
+                    'identity': str(Path('/mock/excluded-mouse').resolve()),
+                    'path': '/mock/excluded-mouse',
+                    'name': 'Excluded Mouse',
+                    'age': 0.001,
+                    'confidence': 'high',
+                }
+                context.receiver.Report(incident)
+                context.now = 1
+                context.pointer_sources.attribution['age'] = 0.005
+                context.receiver.Report(
+                    'Mouse-crossing: HDMI-A-1 -> HDMI-A-2 | cursor '
+                    '(700, 600) -> (2400, 700)')
+                context.now = 60
+                context.receiver.Report(incident)
+                suppressed = [
+                    message for message in context.logs
+                    if 'KWin pointer' in message]
+                self.assertEqual(len(suppressed), 2)
+                self.assertTrue(suppressed[0].startswith('Wakeup suppressed:'))
+                self.assertIn('2 additional reports', suppressed[1])
+                context.receiver.Report('Mouse-activity: HDMI-A-2')
+                self.assertEqual(
+                    len([message for message in context.logs
+                         if 'KWin pointer' in message]),
+                    2)
+
+            self.run_service(
+                path, scenario, initial={
+                    'devices': ['/mock/keyboard'], 'cec_enabled': True,
+                    'target_output': 'HDMI-A-2',
+                }, debug_pointer_suppressions=True)
 
     def test_firefox_audio_toggle_applies_live_and_uses_mouse_display(self):
         with tempfile.TemporaryDirectory() as directory:
