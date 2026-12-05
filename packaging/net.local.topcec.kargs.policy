@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>topCEC</vendor>
+  <vendor_url>https://github.com/Arthur-D/topCEC</vendor_url>
+  <action id="net.local.topcec.kargs">
+    <description>Change a topCEC persistent display connector argument</description>
+    <message>Authentication is required to change topCEC's persistent display connector setting.</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/topcec/topcec-kargs-helper</annotate>
+  </action>
+</policyconfig>

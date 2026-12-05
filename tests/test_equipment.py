@@ -100,6 +100,8 @@ class EquipmentChecks(unittest.TestCase):
                 'Output: 2 HDMI-A-1\n disabled\n connected\n'
                 'Output: 3 DP-3\n disabled\n disconnected\n')
             with patch.object(equipment, 'Path', side_effect=lambda path: root / str(path).lstrip('/')), \
+                    patch.object(equipment, 'identify_connector',
+                                 side_effect=lambda name: name), \
                     patch.object(equipment.subprocess, 'run', return_value=SimpleNamespace(
                         returncode=0, stdout=output, stderr='')) as command:
                 inventory = equipment.discover_equipment()
@@ -112,8 +114,9 @@ class EquipmentChecks(unittest.TestCase):
                 (root / 'dev/input/event7').touch()
                 self.assertEqual(equipment.discover_equipment(), inventory)
             self.assertEqual(inventory['outputs'], [
-                {'path': 'DP-2', 'label': 'DP-2'},
-                {'path': 'HDMI-A-1', 'label': 'HDMI-A-1 (disabled)'}])
+                {'path': 'DP-2', 'label': 'DP-2', 'connector': 'DP-2'},
+                {'path': 'HDMI-A-1', 'label': 'HDMI-A-1 (disabled)',
+                 'connector': 'HDMI-A-1'}])
             self.assertEqual(inventory['adapters'], [
                 {'path': str(adapter), 'label': adapter.name}])
             self.assertEqual(inventory['inputs'], [{
@@ -134,6 +137,8 @@ class EquipmentChecks(unittest.TestCase):
                           subprocess.TimeoutExpired('kscreen-doctor', 5)):
                 with self.subTest(error=error), \
                         patch.object(equipment, 'Path', side_effect=lambda path: root / str(path).lstrip('/')), \
+                        patch.object(equipment, 'identify_connector',
+                                     side_effect=RuntimeError('connector unavailable')), \
                         patch.object(equipment.subprocess, 'run', side_effect=error):
                     inventory = equipment.discover_equipment()
                 for key in ('outputs', 'adapters', 'inputs'):

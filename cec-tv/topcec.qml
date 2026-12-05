@@ -43,6 +43,29 @@ Kirigami.ApplicationWindow {
             autoSaveTimer.restart()
     }
 
+    function revealInputFocus() {
+        let item = activeFocusItem
+        if (!item || !item.objectName.startsWith("inputChoice:")
+                || !settingsPage.flickable)
+            return
+        let flickable = settingsPage.flickable
+        let top = item.mapToItem(flickable.contentItem, 0, 0).y
+        if (top < flickable.contentY)
+            flickable.contentY = top
+        else if (top + item.height > flickable.contentY + flickable.height)
+            flickable.contentY = top + item.height - flickable.height
+    }
+    onActiveFocusItemChanged: {
+        revealInputFocus()
+        Qt.callLater(revealInputFocus)
+    }
+
+    Connections {
+        target: settingsPage.flickable
+        function onContentHeightChanged() { root.revealInputFocus() }
+        function onHeightChanged() { root.revealInputFocus() }
+    }
+
     Timer {
         id: autoSaveTimer
         objectName: "autoSaveTimer"
@@ -847,6 +870,43 @@ Kirigami.ApplicationWindow {
         root.markSettingsDirty()
     }
 
+    function keepDisplayChoices() {
+        let choices = topcec.detectedOutputs.slice()
+        for (let connector of (topcec.setting("keep_display_connected") || [])) {
+            if (!choices.some(item =>
+                    item.connector === connector || item.path === connector)) {
+                choices.push({
+                    path: connector,
+                    label: connector + " (not detected)",
+                    connector: connector
+                })
+            }
+        }
+        return choices
+    }
+
+    function keepDisplayDesired(item) {
+        let connector = item.connector || ""
+        let saved = topcec.setting("keep_display_connected") || []
+        return connector.length > 0 && saved.includes(connector)
+    }
+
+    function keepDisplayStatus(item) {
+        let state = topcec.keepDisplayState(item.path)
+        let labels = {
+            "disabled": "Disabled",
+            "enabled": "Enabled and active",
+            "enabled-restart-required": "Enabled — restart required",
+            "disabled-restart-required": "Disabled — restart required",
+            "unsupported": "Unsupported or unavailable",
+            "unavailable": "Unsupported or unavailable",
+            "conflict": "Configuration conflict or error",
+            "error": "Configuration conflict or error"
+        }
+        return (labels[state.state] || "Unsupported or unavailable")
+            + (state.message ? ": " + state.message : "")
+    }
+
     function setIdleApp(id, enabled) {
         idleAppsDraft = enabled ? [...idleAppsDraft.filter(item => item !== id), id]
             : idleAppsDraft.filter(item => item !== id)
@@ -1301,6 +1361,8 @@ Kirigami.ApplicationWindow {
                             Layout.minimumWidth: 0
                             Layout.preferredWidth: pageContent.width
                             Layout.maximumWidth: Layout.preferredWidth
+                            Layout.preferredHeight: visible ? implicitHeight : 0
+                            Layout.maximumHeight: visible ? -1 : 0
                             spacing: Kirigami.Units.smallSpacing
                             SurfaceFrame {
                                 objectName: "equipmentFormCard"
@@ -1381,6 +1443,91 @@ Kirigami.ApplicationWindow {
                                 visible: topcec.configurationSource === "defaults"
                                 text: "No saved host configuration. Legacy hardware defaults are not selected."
                             }
+                            SurfaceFrame {
+                                objectName: "keepDisplayFormCard"
+                                Layout.fillWidth: true
+                                visible: root.currentSection === 1
+                                Layout.preferredHeight: visible ? implicitHeight : 0
+                                ColumnLayout {
+                                    width: parent.width
+                                    spacing: Kirigami.Units.smallSpacing
+                                    Kirigami.Heading {
+                                        Layout.fillWidth: true
+                                        level: 3
+                                        text: "Display connection persistence"
+                                    }
+                                    SelectableLabel {
+                                        Layout.fillWidth: true
+                                        text: "Keeps this display output available to the operating system even when the physical display is powered off or temporarily disconnected. This can prevent unwanted display topology changes and interruptions to screen capture."
+                                    }
+                                    SelectableLabel {
+                                        Layout.fillWidth: true
+                                        color: Kirigami.Theme.neutralTextColor
+                                        text: "A physically disconnected display may remain logically available. Compatibility depends on the GPU driver and display hardware. Changes take effect after a restart when indicated."
+                                    }
+                                    Repeater {
+                                        id: keepDisplayChoices
+                                        objectName: "keepDisplayChoices"
+                                        model: root.keepDisplayChoices()
+                                        delegate: ColumnLayout {
+                                            required property var modelData
+                                            Layout.fillWidth: true
+                                            spacing: Kirigami.Units.smallSpacing
+                                            FormCard.FormDelegateSeparator {}
+                                            Kirigami.Heading {
+                                                Layout.fillWidth: true
+                                                level: 4
+                                                text: modelData.label
+                                            }
+                                            CopyableCheckBox {
+                                                id: keepDisplayToggle
+                                                objectName: "keepDisplay:" + modelData.path
+                                                Layout.fillWidth: true
+                                                text: "Keep display connected when powered off"
+                                                checked: root.keepDisplayDesired(modelData)
+                                                enabled: !!modelData.connector
+                                                    && topcec.backendAvailable
+                                                    && topcec.settingsEnabled
+                                                    && !topcec.keepDisplayBusy
+                                                    && topcec.keepDisplayState(modelData.path).state
+                                                        !== "unsupported"
+                                                    && topcec.keepDisplayState(modelData.path).state
+                                                        !== "unavailable"
+                                                onToggled: {
+                                                    if (checked !== root.keepDisplayDesired(modelData)) {
+                                                        topcec.setKeepDisplayConnected(
+                                                            modelData.path, checked)
+                                                    }
+                                                }
+                                                Connections {
+                                                    target: topcec
+                                                    function onKeepDisplayChanged() {
+                                                        keepDisplayToggle.checked =
+                                                            root.keepDisplayDesired(modelData)
+                                                    }
+                                                }
+                                            }
+                                            SelectableLabel {
+                                                objectName: "keepDisplayStatus:" + modelData.path
+                                                Layout.fillWidth: true
+                                                text: root.keepDisplayStatus(modelData)
+                                                color: {
+                                                    let state = topcec.keepDisplayState(
+                                                        modelData.path).state
+                                                    return ["conflict", "error"].includes(state)
+                                                        ? Kirigami.Theme.negativeTextColor
+                                                        : Kirigami.Theme.textColor
+                                                }
+                                            }
+                                        }
+                                    }
+                                    SelectableLabel {
+                                        Layout.fillWidth: true
+                                        visible: root.keepDisplayChoices().length === 0
+                                        text: "No display connector is available to configure."
+                                    }
+                                }
+                            }
                         }
 
                         ColumnLayout {
@@ -1391,6 +1538,7 @@ Kirigami.ApplicationWindow {
                             Layout.minimumWidth: 0
                             Layout.preferredWidth: pageContent.width
                             Layout.maximumWidth: Layout.preferredWidth
+                            Layout.maximumHeight: visible ? -1 : 0
                             spacing: Kirigami.Units.smallSpacing
                             SurfaceFrame {
                                 objectName: "standbyFormCard"
@@ -1552,14 +1700,27 @@ Kirigami.ApplicationWindow {
                                             ? " · Access blocked" : "")
                                         checked: root.inputPaths().some(path => path === modelData.path || (modelData.aliases || []).includes(path))
                                         onToggled: root.setInputDeviceSelected(modelData, checked)
+                                        function revealInViewport() {
+                                            if (!activeFocus || !settingsPage.flickable)
+                                                return
+                                            let flickable = settingsPage.flickable
+                                            let top = mapToItem(flickable.contentItem, 0, 0).y
+                                            if (top < flickable.contentY)
+                                                flickable.contentY = top
+                                            else if (top + height > flickable.contentY + flickable.height)
+                                                flickable.contentY = top + height - flickable.height
+                                        }
+                                        Timer {
+                                            id: inputRevealTimer
+                                            interval: 0
+                                            repeat: false
+                                            onTriggered: parent.revealInViewport()
+                                        }
                                         onActiveFocusChanged: {
                                             if (activeFocus && settingsPage.flickable) {
-                                                let flickable = settingsPage.flickable
-                                                let top = mapToItem(flickable.contentItem, 0, 0).y
-                                                if (top < flickable.contentY)
-                                                    flickable.contentY = top
-                                                else if (top + height > flickable.contentY + flickable.height)
-                                                    flickable.contentY = top + height - flickable.height
+                                                revealInViewport()
+                                                inputRevealTimer.restart()
+                                                Qt.callLater(revealInViewport)
                                             }
                                         }
                                     }

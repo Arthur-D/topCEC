@@ -124,6 +124,9 @@ def config_from_settings(current, values):
         'rz_deadzone_percent': float(values['rzDeadzone']),
         'device_axis_deadzones': values.get(
             'deviceAxisDeadzones', current['device_axis_deadzones']),
+        'keep_display_connected': list(current['keep_display_connected']),
+        'keep_display_connected_managed': list(
+            current['keep_display_connected_managed']),
     }
     return validate_config(config)
 
@@ -134,6 +137,7 @@ class GuiBackend(QObject):
     equipmentChanged = Signal()
     configurationChanged = Signal()
     settingsSaved = Signal()
+    keepDisplayChanged = Signal()
 
     def __init__(self, config_path=None, dbus_only=None):
         super().__init__()
@@ -144,6 +148,11 @@ class GuiBackend(QObject):
         self.config = {'schema_version': 1, **DEFAULT_CONFIG}
         self._chromium_audio_supported = None
         self._browser_video_supported = None
+        self._host_supports_keep_display = None
+        self._keep_display_states = []
+        self._keep_display_status_in_flight = False
+        self._keep_display_operation_in_flight = False
+        self._keep_display_status_generation = 0
         self._browser_setup = {}
         self._browser_setup_message = ''
         self._browser_setup_pending = False
@@ -299,9 +308,11 @@ class GuiBackend(QObject):
 
     @Property(bool, notify=changed)
     def settingsEnabled(self):
-        return not self._settings_in_flight and (not self.dbus_only or (
+        return (not self._settings_in_flight
+                and not self._keep_display_operation_in_flight
+                and (not self.dbus_only or (
             self.backendAvailable and self._service_status in (
-                'active', 'running', 'configuration-only')))
+                'active', 'running', 'configuration-only'))))
 
     @Property(str, notify=changed)
     def configurationSource(self):
@@ -326,6 +337,141 @@ class GuiBackend(QObject):
     @Property('QVariantList', notify=equipmentChanged)
     def detectedInputs(self):
         return self._equipment['inputs']
+
+    @Property('QVariantList', notify=keepDisplayChanged)
+    def keepDisplayStates(self):
+        return self._keep_display_states
+
+    @Property(bool, notify=keepDisplayChanged)
+    def keepDisplayBusy(self):
+        return self._keep_display_operation_in_flight
+
+    @Slot(str, result='QVariant')
+    def keepDisplayState(self, display):
+        state = next((
+            item for item in self._keep_display_states
+            if item.get('output') == display or item.get('connector') == display
+        ), None)
+        if state:
+            return state
+        return {
+            'output': display, 'connector': '',
+            'state': 'unavailable', 'active': False, 'pending': False,
+            'mutable': False, 'message': (
+                'Connect to the host service to check persistent display connector support.'
+                if not self.backendAvailable else
+                'Display connector state is still being read from the host.'),
+        }
+
+    @Slot(str, bool)
+    def setKeepDisplayConnected(self, display, enabled):
+        if self._keep_display_operation_in_flight:
+            return
+        if self._settings_in_flight:
+            self._action_message = (
+                'Wait for the current settings save to finish before changing '
+                'a persistent display setting.')
+            self.changed.emit()
+            return
+        if not self.backendAvailable:
+            self._action_message = (
+                'Persistent display connector settings require the topCEC host service.')
+            self.changed.emit()
+            return
+        interface = self._service_interface()
+        if not interface.isValid():
+            self._set_unavailable()
+            self._action_message = (
+                'Persistent display connector settings require the topCEC host service.')
+            self.changed.emit()
+            return
+        self._keep_display_operation_in_flight = True
+        self._action_message = 'Checking and changing the persistent display configuration.'
+        self.keepDisplayChanged.emit()
+        self.changed.emit()
+        self._async_call(
+            interface, 'SetKeepDisplayConnected',
+            self._keep_display_operation_reply,
+            json.dumps({'display': display, 'enabled': enabled}, sort_keys=True))
+
+    def _set_keep_display_states(self, states):
+        if not isinstance(states, list) or any(not isinstance(item, dict)
+                                               for item in states):
+            raise ValueError('Invalid keep-display state list')
+        valid_states = set({
+            'disabled', 'disabled-restart-required', 'enabled',
+            'enabled-restart-required', 'unsupported', 'unavailable',
+            'conflict', 'error',
+        })
+        for item in states:
+            if (item.get('state') not in valid_states
+                    or not isinstance(item.get('output'), str)
+                    or not isinstance(item.get('connector', ''), str)
+                    or not isinstance(item.get('message'), str)
+                    or type(item.get('active')) is not bool
+                    or type(item.get('pending')) is not bool
+                    or type(item.get('mutable')) is not bool):
+                raise ValueError('Invalid keep-display state')
+        if states != self._keep_display_states:
+            self._keep_display_states = states
+            self.keepDisplayChanged.emit()
+
+    def _refresh_keep_display_status(self):
+        if (not self.backendAvailable or self._keep_display_status_in_flight
+                or self._keep_display_operation_in_flight
+                or self._settings_in_flight):
+            return
+        interface = self._service_interface()
+        if not interface.isValid():
+            return
+        self._keep_display_status_in_flight = True
+        self._keep_display_status_generation += 1
+        generation = self._keep_display_status_generation
+        self._async_call(
+            interface, 'GetKeepDisplayStatus',
+            lambda reply: self._keep_display_status_reply(generation, reply))
+
+    def _keep_display_status_reply(self, generation, reply):
+        if generation != self._keep_display_status_generation:
+            return
+        self._keep_display_status_in_flight = False
+        error = self._capability_error('GetKeepDisplayStatus', reply)
+        if error:
+            self._set_keep_display_states([])
+            return
+        try:
+            self._set_keep_display_states(json.loads(str(reply.arguments()[0])))
+        except (IndexError, TypeError, ValueError, json.JSONDecodeError) as error:
+            self._action_message = (
+                'Could not read persistent display connector status: ' + str(error))
+            self.changed.emit()
+
+    def _keep_display_operation_reply(self, reply):
+        self._keep_display_operation_in_flight = False
+        error = self._capability_error('SetKeepDisplayConnected', reply)
+        if error:
+            self._action_message = 'Could not change persistent display setting: ' + error
+            self.changed.emit()
+            self.keepDisplayChanged.emit()
+            self._refresh_keep_display_status()
+            return
+        try:
+            result = json.loads(str(reply.arguments()[0]))
+            if not isinstance(result, dict) or result.get('accepted') is not True:
+                raise ValueError('Host did not confirm the display configuration')
+            config = validate_config(result['config'])
+            self._set_keep_display_states(result['states'])
+            self.config = config
+            self._action_message = ''
+            self._config_source = 'saved'
+            self.configurationChanged.emit()
+            self.changed.emit()
+        except (IndexError, KeyError, TypeError, ValueError, json.JSONDecodeError) as error:
+            self._action_message = (
+                'Could not confirm persistent display setting: ' + str(error))
+            self.changed.emit()
+        finally:
+            self.keepDisplayChanged.emit()
 
     @Property(str, notify=equipmentChanged)
     def equipmentMessage(self):
@@ -967,6 +1113,7 @@ class GuiBackend(QObject):
         self._browser_video_supported = (
             'firefox_video_blocks_standby' in raw_config
             and 'chromium_video_blocks_standby' in raw_config)
+        self._host_supports_keep_display = 'keep_display_connected' in raw_config
         self.outputs = list(dict.fromkeys(
             ([config['target_output']] if config['target_output'] else []) + self.outputs))
         self.adapters = list(dict.fromkeys(
@@ -1089,6 +1236,7 @@ class GuiBackend(QObject):
                  'did not complete successfully. ' if availability_errors else
                  'An empty list means no equipment was detected by that discovery method. ') +
                 ('Discovery diagnostics: ' + '; '.join(errors) if errors else ''))
+            self._refresh_keep_display_status()
 
     @Slot()
     def refresh(self):
@@ -1182,7 +1330,8 @@ class GuiBackend(QObject):
                         'idle_inhibition_exceptions', 'force_inhibition_apps',
                         'chromium_audio_blocks_standby', 'firefox_video_blocks_standby',
                         'chromium_video_blocks_standby',
-                        'allow_standby_on_unknown_app_status'}
+                        'allow_standby_on_unknown_app_status',
+                        'keep_display_connected', 'keep_display_connected_managed'}
             if (isinstance(config, dict) and set(DEFAULT_CONFIG) - optional <= set(config)
                     and set(config) <= set(DEFAULT_CONFIG)):
                 config = {'schema_version': SCHEMA_VERSION, **config}
@@ -1257,6 +1406,9 @@ class GuiBackend(QObject):
                             'Update it and restart topcec.service.')
                     del payload['firefox_video_blocks_standby']
                     del payload['chromium_video_blocks_standby']
+                if self._host_supports_keep_display is False:
+                    del payload['keep_display_connected']
+                    del payload['keep_display_connected_managed']
                 if self._chromium_audio_supported is False:
                     if payload['chromium_audio_blocks_standby']:
                         raise RuntimeError(
