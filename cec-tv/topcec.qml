@@ -116,12 +116,11 @@ Kirigami.ApplicationWindow {
                     Layout.preferredHeight: Kirigami.Units.iconSizes.smallMedium
                     Accessible.ignored: true
                 }
-                Kirigami.Heading {
+                SelectableHeading {
                     objectName: "appIdentityName"
                     Layout.fillWidth: true
                     text: navigationDrawer.title
                     level: 2
-                    elide: Text.ElideRight
                 }
 
             }
@@ -594,6 +593,21 @@ Kirigami.ApplicationWindow {
     }
 
     component CopyableCheckBox: Controls.CheckBox {
+        id: control
+        SelectableLabel {
+            objectName: "checkBoxLabel"
+            anchors.left: control.indicator ? control.indicator.right : parent.left
+            anchors.leftMargin: control.spacing
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            height: implicitHeight
+            font: control.font
+            color: control.enabled
+                ? Kirigami.Theme.textColor : Kirigami.Theme.disabledTextColor
+            text: control.text
+            verticalAlignment: TextEdit.AlignVCenter
+        }
+        Component.onCompleted: if (contentItem) contentItem.opacity = 0
         TapHandler {
             acceptedButtons: Qt.RightButton
             onTapped: root.showCaption(parent.text)
@@ -891,8 +905,7 @@ Kirigami.ApplicationWindow {
         return connector.length > 0 && saved.includes(connector)
     }
 
-    function keepDisplayStatus(item) {
-        let state = topcec.keepDisplayState(item.path)
+    function keepDisplayStatus(state) {
         let labels = {
             "disabled": "Disabled",
             "enabled": "Enabled and active",
@@ -903,8 +916,14 @@ Kirigami.ApplicationWindow {
             "conflict": "Configuration conflict or error",
             "error": "Configuration conflict or error"
         }
-        return (labels[state.state] || "Unsupported or unavailable")
-            + (state.message ? ": " + state.message : "")
+        let label = labels[state.state] || "Unavailable"
+        let reason = state.message || ""
+        if (!state.mutable && !["unsupported", "unavailable", "error", "conflict"]
+                .includes(state.state)) {
+            label = "Read-only · " + label
+            reason = state.capability_message || reason
+        }
+        return label + (reason ? ": " + reason : "")
     }
 
     function setIdleApp(id, enabled) {
@@ -997,11 +1016,10 @@ Kirigami.ApplicationWindow {
                     Accessible.name: text
                     onClicked: navigationDrawer.drawerOpen = !navigationDrawer.drawerOpen
                 }
-                Kirigami.Heading {
+                SelectableHeading {
                     Layout.fillWidth: true
                     text: settingsPage.title
                     level: 2
-                    elide: Text.ElideRight
                 }
                 CopyableButton {
                     objectName: "copyPageButton"
@@ -1451,7 +1469,8 @@ Kirigami.ApplicationWindow {
                                 ColumnLayout {
                                     width: parent.width
                                     spacing: Kirigami.Units.smallSpacing
-                                    Kirigami.Heading {
+                                    SelectableHeading {
+                                        objectName: "keepDisplayHeading"
                                         Layout.fillWidth: true
                                         level: 3
                                         text: "Display connection persistence"
@@ -1465,16 +1484,29 @@ Kirigami.ApplicationWindow {
                                         color: Kirigami.Theme.neutralTextColor
                                         text: "A physically disconnected display may remain logically available. Compatibility depends on the GPU driver and display hardware. Changes take effect after a restart when indicated."
                                     }
+                                    SelectableLabel {
+                                        objectName: "keepDisplayActionFeedback"
+                                        Layout.fillWidth: true
+                                        visible: topcec.keepDisplayActionMessage.length > 0
+                                        color: topcec.keepDisplayBusy
+                                            ? Kirigami.Theme.textColor
+                                            : Kirigami.Theme.negativeTextColor
+                                        text: topcec.keepDisplayActionMessage
+                                    }
                                     Repeater {
                                         id: keepDisplayChoices
                                         objectName: "keepDisplayChoices"
                                         model: root.keepDisplayChoices()
                                         delegate: ColumnLayout {
+                                            id: keepDisplayRow
                                             required property var modelData
+                                            property var displayState: topcec.keepDisplayState(
+                                                modelData.path)
                                             Layout.fillWidth: true
                                             spacing: Kirigami.Units.smallSpacing
                                             FormCard.FormDelegateSeparator {}
-                                            Kirigami.Heading {
+                                            SelectableHeading {
+                                                objectName: "keepDisplayDeviceHeading:" + modelData.path
                                                 Layout.fillWidth: true
                                                 level: 4
                                                 text: modelData.label
@@ -1489,10 +1521,7 @@ Kirigami.ApplicationWindow {
                                                     && topcec.backendAvailable
                                                     && topcec.settingsEnabled
                                                     && !topcec.keepDisplayBusy
-                                                    && topcec.keepDisplayState(modelData.path).state
-                                                        !== "unsupported"
-                                                    && topcec.keepDisplayState(modelData.path).state
-                                                        !== "unavailable"
+                                                    && keepDisplayRow.displayState.mutable
                                                 onToggled: {
                                                     if (checked !== root.keepDisplayDesired(modelData)) {
                                                         topcec.setKeepDisplayConnected(
@@ -1502,6 +1531,8 @@ Kirigami.ApplicationWindow {
                                                 Connections {
                                                     target: topcec
                                                     function onKeepDisplayChanged() {
+                                                        keepDisplayRow.displayState =
+                                                            topcec.keepDisplayState(modelData.path)
                                                         keepDisplayToggle.checked =
                                                             root.keepDisplayDesired(modelData)
                                                     }
@@ -1510,10 +1541,10 @@ Kirigami.ApplicationWindow {
                                             SelectableLabel {
                                                 objectName: "keepDisplayStatus:" + modelData.path
                                                 Layout.fillWidth: true
-                                                text: root.keepDisplayStatus(modelData)
+                                                text: root.keepDisplayStatus(
+                                                    keepDisplayRow.displayState)
                                                 color: {
-                                                    let state = topcec.keepDisplayState(
-                                                        modelData.path).state
+                                                    let state = keepDisplayRow.displayState.state
                                                     return ["conflict", "error"].includes(state)
                                                         ? Kirigami.Theme.negativeTextColor
                                                         : Kirigami.Theme.textColor

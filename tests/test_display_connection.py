@@ -147,10 +147,15 @@ class DisplayConnectionChecks(unittest.TestCase):
     def test_unsupported_hosts_and_authentication_failures_are_explicit(self):
         unsupported = FakeBackend(supported=False)
         manager = KernelArgumentManager(unsupported)
-        self.assertEqual(manager.inspect('HDMI-A-2', True, False)['state'],
-                         'unsupported')
+        state = manager.inspect('HDMI-A-2', True, False)
+        self.assertEqual(state['state'], 'unsupported')
+        self.assertEqual(state['capability_message'], 'Unsupported test host')
         with self.assertRaises(DisplayConnectionUnsupported):
             manager.change('HDMI-A-2', True, False)
+        read_only = KernelArgumentManager(FakeBackend(mutable=False)).inspect(
+            'HDMI-A-2', False, False)
+        self.assertFalse(read_only['mutable'])
+        self.assertEqual(read_only['capability_message'], 'Supported')
         cancelled = FakeBackend(
             mutate_error=DisplayConnectionAuthentication('cancelled'))
         with self.assertRaises(DisplayConnectionAuthentication):

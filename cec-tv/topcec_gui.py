@@ -165,6 +165,7 @@ class GuiBackend(QObject):
         self._connection_state = 'connecting'
         self._connection_message = 'Connecting to the topCEC host service.'
         self._action_message = ''
+        self._keep_display_action_message = ''
         self._settings_in_flight = False
         self._settings_generation = 0
         self._saving_inputs_only = False
@@ -346,6 +347,10 @@ class GuiBackend(QObject):
     def keepDisplayBusy(self):
         return self._keep_display_operation_in_flight
 
+    @Property(str, notify=keepDisplayChanged)
+    def keepDisplayActionMessage(self):
+        return self._keep_display_action_message
+
     @Slot(str, result='QVariant')
     def keepDisplayState(self, display):
         state = next((
@@ -357,7 +362,7 @@ class GuiBackend(QObject):
         return {
             'output': display, 'connector': '',
             'state': 'unavailable', 'active': False, 'pending': False,
-            'mutable': False, 'message': (
+            'mutable': False, 'capability_message': '', 'message': (
                 'Connect to the host service to check persistent display connector support.'
                 if not self.backendAvailable else
                 'Display connector state is still being read from the host.'),
@@ -368,27 +373,27 @@ class GuiBackend(QObject):
         if self._keep_display_operation_in_flight:
             return
         if self._settings_in_flight:
-            self._action_message = (
+            self._keep_display_action_message = (
                 'Wait for the current settings save to finish before changing '
                 'a persistent display setting.')
-            self.changed.emit()
+            self.keepDisplayChanged.emit()
             return
         if not self.backendAvailable:
-            self._action_message = (
+            self._keep_display_action_message = (
                 'Persistent display connector settings require the topCEC host service.')
-            self.changed.emit()
+            self.keepDisplayChanged.emit()
             return
         interface = self._service_interface()
         if not interface.isValid():
             self._set_unavailable()
-            self._action_message = (
+            self._keep_display_action_message = (
                 'Persistent display connector settings require the topCEC host service.')
-            self.changed.emit()
+            self.keepDisplayChanged.emit()
             return
         self._keep_display_operation_in_flight = True
-        self._action_message = 'Checking and changing the persistent display configuration.'
+        self._keep_display_action_message = (
+            'Checking and changing the persistent display configuration.')
         self.keepDisplayChanged.emit()
-        self.changed.emit()
         self._async_call(
             interface, 'SetKeepDisplayConnected',
             self._keep_display_operation_reply,
@@ -438,20 +443,23 @@ class GuiBackend(QObject):
         error = self._capability_error('GetKeepDisplayStatus', reply)
         if error:
             self._set_keep_display_states([])
+            self._keep_display_action_message = (
+                'Could not read persistent display connector status: ' + error)
+            self.keepDisplayChanged.emit()
             return
         try:
             self._set_keep_display_states(json.loads(str(reply.arguments()[0])))
         except (IndexError, TypeError, ValueError, json.JSONDecodeError) as error:
-            self._action_message = (
+            self._keep_display_action_message = (
                 'Could not read persistent display connector status: ' + str(error))
-            self.changed.emit()
+            self.keepDisplayChanged.emit()
 
     def _keep_display_operation_reply(self, reply):
         self._keep_display_operation_in_flight = False
         error = self._capability_error('SetKeepDisplayConnected', reply)
         if error:
-            self._action_message = 'Could not change persistent display setting: ' + error
-            self.changed.emit()
+            self._keep_display_action_message = (
+                'Could not change persistent display setting: ' + error)
             self.keepDisplayChanged.emit()
             self._refresh_keep_display_status()
             return
@@ -462,14 +470,12 @@ class GuiBackend(QObject):
             config = validate_config(result['config'])
             self._set_keep_display_states(result['states'])
             self.config = config
-            self._action_message = ''
+            self._keep_display_action_message = ''
             self._config_source = 'saved'
             self.configurationChanged.emit()
-            self.changed.emit()
         except (IndexError, KeyError, TypeError, ValueError, json.JSONDecodeError) as error:
-            self._action_message = (
+            self._keep_display_action_message = (
                 'Could not confirm persistent display setting: ' + str(error))
-            self.changed.emit()
         finally:
             self.keepDisplayChanged.emit()
 
