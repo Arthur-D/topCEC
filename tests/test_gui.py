@@ -68,6 +68,13 @@ class GuiChecks(unittest.TestCase):
         self.assertTrue(toggle.property('enabled'))
         self.assertFalse(toggle.property('checked'))
         self.assertTrue(status.property('text').startswith('Disabled:'))
+        toggle_label = toggle.findChild(QObject, 'checkBoxLabel')
+        self.assertTrue(toggle_label.property('selectByMouse'))
+        self.assertTrue(toggle_label.property('readOnly'))
+        self.assertTrue(window.findChild(
+            QObject, 'keepDisplayHeading').property('selectByMouse'))
+        self.assertTrue(row.findChild(
+            QObject, 'keepDisplayDeviceHeading:HDMI-A-2').property('selectByMouse'))
 
         requests = []
         interface = Mock(isValid=Mock(return_value=True))
@@ -84,9 +91,26 @@ class GuiChecks(unittest.TestCase):
             callback(topcec_gui.QDBusMessage.createError(
                 'net.local.CecActivity.Error',
                 'Administrator authentication was cancelled.'))
-            self.assertIn('cancelled', backend.actionMessage)
+            self.assertEqual(backend.actionMessage, '')
+            self.assertIn('cancelled', backend.keepDisplayActionMessage)
+            feedback = window.findChild(QObject, 'keepDisplayActionFeedback')
+            self.assertTrue(feedback.property('visible'))
+            self.assertIn('cancelled', feedback.property('text'))
             self.assertFalse(toggle.property('checked'))
             self.assertFalse(backend.keepDisplayBusy)
+        backend._set_keep_display_states([{
+            'output': 'HDMI-A-2', 'connector': 'HDMI-A-2',
+            'state': 'disabled', 'active': False, 'pending': False,
+            'mutable': False,
+            'capability_message': (
+                'The topCEC privileged host helper is not installed. '
+                'Install the host RPM and restart topcec.service.'),
+            'message': 'Disabled.',
+        }])
+        app.processEvents()
+        self.assertFalse(toggle.property('enabled'))
+        self.assertIn('Read-only · Disabled', status.property('text'))
+        self.assertIn('privileged host helper is not installed', status.property('text'))
         engine.deleteLater()
 
     def test_settings_are_saved_automatically_after_changes(self):

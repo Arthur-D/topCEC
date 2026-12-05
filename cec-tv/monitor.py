@@ -1220,6 +1220,7 @@ def run(args, *, activity_provider_factory=None, media_provider=None,
                 state = {
                     'state': 'unavailable', 'active': False, 'pending': False,
                     'mutable': False,
+                    'capability_message': capability.message,
                     'message': display['connector_error']
                     or 'The DRM connector could not be identified safely.',
                 }
@@ -1227,6 +1228,7 @@ def run(args, *, activity_provider_factory=None, media_provider=None,
                 state = {
                     'connector': connector, 'state': 'error',
                     'active': False, 'pending': False, 'mutable': capability.mutable,
+                    'capability_message': capability.message,
                     'message': snapshot_error,
                 }
             else:
