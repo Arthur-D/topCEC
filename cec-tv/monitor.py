@@ -1238,7 +1238,8 @@ def run(args, *, activity_provider_factory=None, media_provider=None,
         return saved
 
     browser_setup_lock = threading.Lock()
-    keep_display_lock = threading.Lock()
+    keep_display_operation_lock = threading.Lock()
+    keep_display_data_lock = threading.Lock()
 
     def keep_display_status():
         displays = []
@@ -1494,47 +1495,44 @@ def run(args, *, activity_provider_factory=None, media_provider=None,
         @dbus.service.method('net.local.CecActivity', in_signature='', out_signature='s',
                              async_callbacks=('reply', 'fail'))
         def GetKeepDisplayStatus(self, reply, fail):
-            if not keep_display_lock.acquire(blocking=False):
-                fail(dbus.DBusException(
-                    'A display connector configuration operation is already in progress.'))
-                return
-
             def work():
                 try:
-                    result = json.dumps(keep_display_status())
+                    # Status requests wait for a mutation reserved by this service.
+                    keep_display_operation_lock.acquire()
+                    keep_display_operation_lock.release()
+                    with keep_display_data_lock:
+                        result = json.dumps(keep_display_status())
                 except (DisplayConnectionError, OSError, RuntimeError, ValueError) as error:
                     GLib.idle_add(lambda: (
                         fail(dbus.DBusException('Display connector status failed: '
                                                 + str(error))), False)[1])
                 else:
                     GLib.idle_add(lambda: (reply(result), False)[1])
-                finally:
-                    keep_display_lock.release()
 
             try:
                 threading.Thread(target=work, daemon=True).start()
             except RuntimeError as error:
-                keep_display_lock.release()
                 fail(dbus.DBusException(
                     'Could not start display connector status read: ' + str(error)))
 
         @dbus.service.method('net.local.CecActivity', in_signature='s', out_signature='s',
                              async_callbacks=('reply', 'fail'))
         def SetKeepDisplayConnected(self, serialized_request, reply, fail):
-            if not keep_display_lock.acquire(blocking=False):
+            if not keep_display_operation_lock.acquire(blocking=False):
                 fail(dbus.DBusException(
                     'A display connector configuration operation is already in progress.'))
                 return
 
             def work():
                 try:
-                    request = json.loads(str(serialized_request))
-                    config = set_keep_display_connected(request)
-                    result = json.dumps({
-                        'accepted': True,
-                        'config': {'schema_version': SCHEMA_VERSION, **config},
-                        'states': keep_display_status(),
-                    }, sort_keys=True)
+                    with keep_display_data_lock:
+                        request = json.loads(str(serialized_request))
+                        config = set_keep_display_connected(request)
+                        result = json.dumps({
+                            'accepted': True,
+                            'config': {'schema_version': SCHEMA_VERSION, **config},
+                            'states': keep_display_status(),
+                        }, sort_keys=True)
                 except (DisplayConnectionError, OSError, RuntimeError, TypeError,
                         ValueError, json.JSONDecodeError) as error:
                     message = str(error)
@@ -1543,12 +1541,12 @@ def run(args, *, activity_provider_factory=None, media_provider=None,
                 else:
                     GLib.idle_add(lambda: (reply(result), False)[1])
                 finally:
-                    keep_display_lock.release()
+                    keep_display_operation_lock.release()
 
             try:
                 threading.Thread(target=work, daemon=True).start()
             except RuntimeError as error:
-                keep_display_lock.release()
+                keep_display_operation_lock.release()
                 fail(dbus.DBusException(
                     'Could not start display connector configuration: ' + str(error)))
 

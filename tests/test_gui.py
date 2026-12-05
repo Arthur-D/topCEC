@@ -34,6 +34,48 @@ class GuiChecks(unittest.TestCase):
         return QQmlExpression(engine.rootContext(), window,
                               f'appChoicesList.itemAtIndex({index})').evaluate()[0]
 
+    def test_keep_display_operation_invalidates_stale_status_reply(self):
+        backend = GuiBackend(dbus_only=True)
+        backend._connection_state = 'connected'
+        backend._service_status = 'running'
+        disabled = {
+            'output': 'HDMI-A-2', 'connector': 'HDMI-A-2',
+            'state': 'disabled', 'active': False, 'pending': False,
+            'active_known': True, 'pending_known': True,
+            'mutable': True, 'message': 'Disabled.',
+        }
+        enabled = {
+            **disabled, 'state': 'enabled-restart-required',
+            'pending': True, 'message': 'Enabled — restart required.',
+        }
+        backend._set_keep_display_states([disabled])
+        requests = []
+        interface = Mock(isValid=Mock(return_value=True))
+        with patch.object(backend, '_service_interface', return_value=interface), \
+                patch.object(backend, '_async_call',
+                             side_effect=lambda _, method, callback, *args:
+                             requests.append((method, callback, args))):
+            backend._refresh_keep_display_status()
+            _, stale_callback, _ = requests.pop()
+            backend.setKeepDisplayConnected('HDMI-A-2', True)
+            method, operation_callback, _ = requests.pop()
+            self.assertEqual(method, 'SetKeepDisplayConnected')
+            self.assertFalse(backend._keep_display_status_in_flight)
+
+        operation_callback(self.reply({
+            'accepted': True,
+            'config': {'schema_version': 1, **{
+                **DEFAULT_CONFIG, 'keep_display_connected': ['HDMI-A-2'],
+                'keep_display_connected_managed': ['HDMI-A-2'],
+            }},
+            'states': [enabled],
+        }))
+        stale_callback(self.reply([disabled]))
+
+        self.assertEqual(backend.keepDisplayStates, [enabled])
+        self.assertFalse(backend.keepDisplayBusy)
+        self.assertEqual(backend.keepDisplayActionMessage, '')
+
     def test_keep_display_setting_reports_host_state_and_authentication_failure(self):
         app = QGuiApplication.instance() or QGuiApplication([])
         backend = GuiBackend(dbus_only=True)
