@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Chromium-family window snapshots and extension media state."""
 from collections import Counter
+import errno
 import json
 from pathlib import Path
 
@@ -50,6 +51,14 @@ def executable_browser(path):
     return None
 
 
+def metadata_browser(desktop, resource_class):
+    keys = {browser_key(value) for value in (desktop, resource_class) if value.strip()}
+    matches = [browser for browser, (_, aliases) in BROWSERS.items() if keys & aliases]
+    if len(matches) > 1:
+        raise ValueError('Ambiguous browser window identity')
+    return matches[0] if matches else None
+
+
 def desktop_windows(payload, read_exe):
     rows = json.loads(payload)
     if not isinstance(rows, list) or len(rows) > 4096:
@@ -61,15 +70,24 @@ def desktop_windows(payload, read_exe):
                 or row['pid'] <= 0 or any(not isinstance(row.get(key), str)
                                           for key in ('title', 'output', 'desktop', 'class'))):
             raise ValueError('Invalid desktop window')
-        keys = {browser_key(row['desktop']), browser_key(row['class'])}
-        matches = [browser for browser, (_, aliases) in BROWSERS.items() if keys & aliases]
-        executable = executable_browser(read_exe(row['pid']))
-        if executable and executable != 'unknown' and executable not in matches:
-            matches.append(executable)
-        if len(matches) > 1:
-            raise ValueError('Ambiguous browser window identity')
-        if matches:
-            result[matches[0]].append({'title': row['title'], 'output': row['output']})
+        browser = metadata_browser(row['desktop'], row['class'])
+        if browser:
+            result[browser].append({'title': row['title'], 'output': row['output']})
+            continue
+        if row['desktop'].strip() or row['class'].strip():
+            continue
+        try:
+            executable = executable_browser(read_exe(row['pid']))
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        except PermissionError:
+            executable = 'unknown'
+        except OSError as error:
+            if error.errno in (errno.ESRCH, errno.ENOENT):
+                continue
+            executable = 'unknown'
+        if executable and executable != 'unknown':
+            result[executable].append({'title': row['title'], 'output': row['output']})
         elif executable == 'unknown':
             unknown.append(row['output'])
     return result, unknown

@@ -33,7 +33,7 @@ from display_connection import (
 )
 from firefox_media import (PIP_CAPTION, FirefoxPiPScan, FirefoxWebExtensionProvider,
                            is_firefox_executable, scan_firefox_pip)
-from chromium_media import BROWSERS, ChromiumMedia
+from chromium_media import BROWSERS, ChromiumMedia, browser_key, metadata_browser
 from standby_apps import (InhibitionHistory, PlasmaInhibitions, decode_windows,
                           forced_inhibitions, is_screen_inhibition, matching_inhibitions,
                           observed_apps)
@@ -599,9 +599,33 @@ def is_firefox_accessible_process(pid, read_exe):
             try:
                 if is_firefox_executable(read_exe(int(member))):
                     return True
-            except FileNotFoundError:
+            except (FileNotFoundError, ProcessLookupError):
                 continue  # A sandbox process can exit during enumeration.
     return False
+
+
+FIREFOX_WINDOW_IDENTITIES = {
+    'firefox', 'firefox-esr', 'mozilla-firefox', 'mozilla firefox',
+    'org.mozilla.firefox',
+    'firefox-developer-edition', 'org.mozilla.firefoxdeveloperedition',
+    'firefox developer edition',
+}
+
+
+def firefox_window_identity(row):
+    identities = {browser_key(value) for value in (row.get('desktop'), row.get('class'))
+                  if isinstance(value, str) and value.strip()}
+    identified = bool(identities & FIREFOX_WINDOW_IDENTITIES)
+    if identified and metadata_browser(row.get('desktop', ''), row.get('class', '')):
+        raise ValueError('Ambiguous browser window identity')
+    return identified, bool(identities)
+
+
+class FirefoxWindowSnapshot(str):
+    def __new__(cls, rows, unknown_outputs=()):
+        value = super().__new__(cls, json.dumps(rows))
+        value.unknown_outputs = frozenset(unknown_outputs)
+        return value
 
 
 def firefox_window_snapshot(payload, read_exe=None):
@@ -612,17 +636,34 @@ def firefox_window_snapshot(payload, read_exe=None):
     if not isinstance(rows, list):
         raise ValueError("Invalid desktop snapshot")
     result = []
+    unknown_outputs = []
     for row in rows:
         if (not isinstance(row, dict) or type(row.get("pid")) is not int
                 or row["pid"] <= 0 or not isinstance(row.get("title"), str)
-                or not isinstance(row.get("output"), str)):
+                or not isinstance(row.get("output"), str)
+                or any(key in row and not isinstance(row[key], str)
+                       for key in ("desktop", "class"))):
             raise ValueError("Invalid window identity")
-        if is_firefox_executable(read_exe(row["pid"])):
-            window = {"title": row["title"], "output": row["output"]}
-            if "size" in row:
-                window.update(pid=row["pid"], size=row["size"])
-            result.append(window)
-    return json.dumps(result)
+        identified, metadata_available = firefox_window_identity(row)
+        if metadata_available and not identified:
+            continue
+        if identified:
+            verified = True
+        else:
+            try:
+                verified = is_firefox_executable(read_exe(row["pid"]))
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+            except OSError:
+                unknown_outputs.append(row["output"])
+                continue
+        if not verified:
+            continue
+        window = {"title": row["title"], "output": row["output"]}
+        if "size" in row:
+            window.update(pid=row["pid"], size=row["size"])
+        result.append(window)
+    return FirefoxWindowSnapshot(result, unknown_outputs)
 
 
 class Mapping:
@@ -633,6 +674,7 @@ class Mapping:
         self.snapshot_counts = Counter()
         self.snapshot_error = None
         self.windows = []
+        self.unknown_outputs = frozenset()
 
     def report(self, output, title, now):
         if self.snapshot_stamp is not None:
@@ -641,7 +683,7 @@ class Mapping:
         self.reports = {k: t for k, t in self.reports.items()
                         if now - t <= self.ttl}
 
-    def snapshot(self, payload, now):
+    def snapshot(self, payload, now, unknown_outputs=()):
         try:
             rows = json.loads(payload)
             if not isinstance(rows, list) or any(
@@ -657,9 +699,14 @@ class Mapping:
         self.reports = {(row['title'], row['output']): now for row in rows}
         self.snapshot_counts = Counter(row['title'] for row in rows)
         self.windows = rows
+        self.unknown_outputs = frozenset(unknown_outputs)
         self.snapshot_stamp = now
         self.snapshot_error = None
         return True
+
+    def identity_is_uncertain(self, outputs):
+        return any(output in outputs or output in ('', 'ingen', 'unknown')
+                   for output in self.unknown_outputs)
 
     def health(self, now, required=False):
         if self.snapshot_error:
@@ -832,8 +879,16 @@ def scan_atspi(mute_labels, read_exe=None):
         pid = app.get_process_id()
         if type(pid) is not int or pid <= 0:
             raise RuntimeError('AT-SPI application process identity is unavailable')
-        if not is_firefox_accessible_process(pid, read_exe):
-            continue
+        identity = app.name
+        if isinstance(identity, str) and identity.strip():
+            if browser_key(identity) not in FIREFOX_WINDOW_IDENTITIES:
+                continue
+        else:
+            try:
+                if not is_firefox_accessible_process(pid, read_exe):
+                    continue
+            except (FileNotFoundError, ProcessLookupError):
+                continue
         found = False
         for child_index in range(app.childCount):
             frame = app.getChildAtIndex(child_index)
@@ -1289,6 +1344,14 @@ def run(args, *, activity_provider_factory=None, media_provider=None,
             + connector + (' enabled' if enabled else ' disabled'))
         return updated
 
+    window_snapshot_diagnostics = {}
+
+    def report_window_snapshot_error(source, error):
+        message = str(error)
+        if window_snapshot_diagnostics.get(source) != message:
+            window_snapshot_diagnostics[source] = message
+            log(source + ': ' + message)
+
     class Receiver(dbus.service.Object):
         @dbus.service.method('net.local.CecActivity', in_signature='s', out_signature='')
         def Report(self, message):
@@ -1325,7 +1388,11 @@ def run(args, *, activity_provider_factory=None, media_provider=None,
                 first = mapping.snapshot_stamp is None
                 raw_snapshot = message[len("Desktop-snapshot: "):]
                 if not chromium_media.update_windows(raw_snapshot, time.monotonic()):
-                    log('Browser window snapshot unavailable: ' + chromium_media.error)
+                    report_window_snapshot_error(
+                        'Browser window snapshot unavailable', chromium_media.error)
+                else:
+                    window_snapshot_diagnostics.pop(
+                        'Browser window snapshot unavailable', None)
                 try:
                     app_windows = decode_windows(raw_snapshot)
                     app_windows_stamp = time.monotonic()
@@ -1336,8 +1403,14 @@ def run(args, *, activity_provider_factory=None, media_provider=None,
                     payload = firefox_window_snapshot(raw_snapshot)
                 except (ValueError, TypeError, OSError) as error:
                     mapping.snapshot_error = "Window processes could not be verified: " + str(error)
+                    report_window_snapshot_error(
+                        'Firefox window snapshot unavailable', mapping.snapshot_error)
                 else:
-                    if mapping.snapshot(payload, time.monotonic()) and first:
+                    window_snapshot_diagnostics.pop(
+                        'Firefox window snapshot unavailable', None)
+                    if mapping.snapshot(
+                            payload, time.monotonic(),
+                            getattr(payload, 'unknown_outputs', ())) and first:
                         log("Firefox live bridge connected; process identity verified")
             elif message.startswith('Firefox-snapshot: '):
                 first = mapping.snapshot_stamp is None
@@ -1724,6 +1797,11 @@ def run(args, *, activity_provider_factory=None, media_provider=None,
                     if allow_unknown_app_status:
                         reason = None
             mapping_error = mapping.health(now, args.require_snapshot)
+            if (runtime_config['firefox_audio_blocks_standby']
+                    or runtime_config['firefox_video_blocks_standby']):
+                if mapping.identity_is_uncertain(media_outputs):
+                    mapping_error = mapping_error or (
+                        'Firefox window identity is unavailable on a monitored display')
             if mapping_error:
                 unknown_app_statuses.append(mapping_error)
             if not allow_unknown_app_status:
@@ -2136,7 +2214,7 @@ def self_test():
 
                 @property
                 def name(self):
-                    raise AssertionError('Unrelated app name must not be queried')
+                    return 'Unrelated'
 
             quiet = Node('frame', 'PSLive — Mozilla Firefox', [
                 Node('page tab', 'PSLive'),
@@ -2159,8 +2237,20 @@ def self_test():
                     indicator.attributes = attributes
                     with self.assertRaises(RuntimeError):
                         scan_atspi(['Mute tab'], executable)
+                indicator.attributes = ["id:webrtcIndicator", "tag:html"]
+                self.assertEqual(
+                    scan_atspi(['Mute tab'],
+                               lambda pid: (_ for _ in ()).throw(OSError('denied'))),
+                    result)
+            class AmbiguousApp(UnresponsiveApp):
+                @property
+                def name(self):
+                    return ''
+            desktop.children = [AmbiguousApp(), app]
+            with patch.dict(sys.modules, {'pyatspi': fake}):
                 with self.assertRaises(OSError):
-                    scan_atspi(['Mute tab'], lambda pid: (_ for _ in ()).throw(OSError('denied')))
+                    scan_atspi(['Mute tab'],
+                               lambda pid: (_ for _ in ()).throw(OSError('denied')))
             self.assertEqual(result, [
                 {'title': quiet.name, 'audio': False},
                 {'title': sounding.name, 'audio': True}])
@@ -2191,14 +2281,36 @@ def self_test():
 
         def test_process_window_identity(self):
             rows = [{"pid": 10, "title": "Web App", "output": test_output},
-                    {"pid": 20, "title": "Firefox fake title", "output": test_output}]
+                    {"pid": 20, "title": "Firefox fake title", "output": test_output,
+                     "desktop": "example", "class": "example"}]
             paths = {10: "/app/lib/firefox/firefox-bin", 20: "/app/chromium/chrome"}
             self.assertEqual(json.loads(firefox_window_snapshot(json.dumps(rows), paths.__getitem__)),
                              [{"title": "Web App", "output": test_output}])
             def inaccessible(pid):
                 raise ProcessLookupError("process disappeared")
-            with self.assertRaises(OSError):
-                firefox_window_snapshot(json.dumps(rows), inaccessible)
+            self.assertEqual(json.loads(firefox_window_snapshot(
+                json.dumps([rows[0]]), inaccessible)), [])
+            def denied(pid):
+                raise PermissionError("denied")
+            ambiguous = firefox_window_snapshot(json.dumps([rows[0]]), denied)
+            self.assertEqual(json.loads(ambiguous), [])
+            self.assertEqual(ambiguous.unknown_outputs, {test_output})
+            ambiguous_mapping = Mapping(15)
+            self.assertTrue(ambiguous_mapping.snapshot(
+                ambiguous, 10, ambiguous.unknown_outputs))
+            self.assertTrue(ambiguous_mapping.identity_is_uncertain([test_output]))
+            self.assertFalse(ambiguous_mapping.identity_is_uncertain(['other']))
+            browser_rows = [
+                {"pid": 10, "title": "Verified by metadata", "output": test_output,
+                 "desktop": "org.mozilla.firefox", "class": "firefox"},
+                {"pid": 20, "title": "Authentication", "output": test_output,
+                 "desktop": "org.example.authentication", "class": "authentication"},
+                {"pid": 30, "title": "Unidentified", "output": test_output},
+            ]
+            mixed = firefox_window_snapshot(json.dumps(browser_rows), denied)
+            self.assertEqual(json.loads(mixed),
+                [{"title": "Verified by metadata", "output": test_output}])
+            self.assertEqual(mixed.unknown_outputs, {test_output})
             for pid in (0, -1, True, "10", None):
                 rows[0]["pid"] = pid
                 with self.assertRaises(ValueError):
