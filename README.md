@@ -40,8 +40,8 @@ where mouse movement and app activity should count. Mouse movement within a
 selected display keeps the TV awake. To wake the TV by mouse, move the pointer
 from another display into a selected display.
 The wake log includes the crossing coordinates. When the service can read
-Sunshine's virtual pointer devices, recent movement can add a best-effort
-Sunshine hint to the same entry.
+pointer devices, recent movement is correlated by their resolved input-device
+identity and adds source and confidence details to the same entry.
 
 Run the service as your desktop user. That user needs read/write access to the
 CEC adapter and read access to the selected input devices. Disable any older
@@ -91,7 +91,15 @@ The script stays attached to the GUI until it exits.
   a custom timeout or disable automatic standby in topCEC.
 - **Input:** The input device toggle ignores selected devices without clearing
   the list. You can set per-device, per-axis deadzones for controllers. Mouse
-  movement is independent and counts only on the displays selected in **Standby**.
+  movement counts only on the displays selected in **Standby** and only when
+  it can be reliably attributed to a selected pointer device. KWin continues
+  to track cursor position and display crossings while pointer wakeups are
+  suppressed. Excluded pointers are observed only for attribution; their
+  activity neither wakes the TV nor resets the inactivity timer. If no
+  pointer is selected, or if recent input is unknown or ambiguous (including
+  multiple devices moving in the correlation window), the KWin activity is
+  ignored. Attribution is limited to pointer events the service can read and
+  correlate shortly before KWin reports cursor movement.
 - **Apps:** A Plasma screen-idle request blocks TV standby by default when the
   app is on a selected display. Check **Allow standby** to save an exception
   for that app. This setting only affects topCEC. Use **Force block standby**

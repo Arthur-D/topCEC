@@ -26,6 +26,14 @@ class Device:
         self.failure = None
 
     def capabilities(self, absinfo=True):
+        if 'absolute-mouse' in self.path:
+            return {
+                3: [(0, SimpleNamespace(min=0, max=1000, value=500, fuzz=0)),
+                    (1, SimpleNamespace(min=0, max=1000, value=500, fuzz=0))],
+                1: [0x110],
+            }
+        if 'mouse' in self.path:
+            return {2: [0, 1], 1: [0x110]}
         return {3: [(0, SimpleNamespace(min=0, max=1000, value=500, fuzz=0)),
                     (2, SimpleNamespace(min=0, max=1000, value=500, fuzz=0))]}
 
@@ -54,6 +62,37 @@ class Selector:
         if self.closed:
             raise AssertionError('Polling a retired selector')
         return [(SimpleNamespace(fileobj=device), 1) for device in self.devices.values()]
+
+    def close(self):
+        self.closed = True
+
+
+class PointerSources:
+    def __init__(self):
+        self.selected_identities = set()
+        self.attribution = {'status': 'unknown', 'reason': 'no recent pointer input event'}
+        self.closed = False
+
+    def configure(self, identities):
+        self.selected_identities = set(identities)
+
+    def attribute(self):
+        attribution = dict(self.attribution)
+        if attribution['status'] == 'identified':
+            attribution['enabled'] = (
+                attribution['identity'] in self.selected_identities)
+        return attribution
+
+    def describe(self, attribution):
+        if attribution['status'] == 'identified':
+            return (f"{attribution['name']} at {attribution['path']!r} "
+                    f"(resolved {attribution['identity']!r}, "
+                    f"{attribution['confidence']} confidence, "
+                    f"{attribution['age'] * 1000:.0f} ms before report)")
+        return attribution['status'] + ' (' + attribution['reason'] + ')'
+
+    def poll(self, _now):
+        pass
 
     def close(self):
         self.closed = True
@@ -334,7 +373,8 @@ class LiveSettingsChecks(unittest.TestCase):
                   **(initial or {})}
         context = SimpleNamespace(receiver=None, browser_receiver=None, callbacks={}, inputs=[], selectors=[],
                                   powers=[], workers=[], providers=[], now=0,
-                                  fail_register=None, denied=set(fail_inputs))
+                                  fail_register=None, denied=set(fail_inputs),
+                                  pointer_sources=PointerSources(), logs=[])
         fd = 10
         timer_class = monitor.Timer
 
@@ -435,11 +475,13 @@ class LiveSettingsChecks(unittest.TestCase):
                 patch.object(monitor.subprocess, 'run', side_effect=AssertionError('No restart or CEC command')), \
                 patch.object(monitor, 'input_permission_help',
                              side_effect=lambda error: {'message': str(error), 'command': ''}), \
-                patch.object(monitor, 'log'), \
+                patch.object(monitor, 'log', side_effect=context.logs.append), \
                 patch.object(monitor.time, 'monotonic', side_effect=lambda: context.now), \
                 patch.object(monitor, 'KdeTimeout', side_effect=lambda: Mock(
                     poll=Mock(return_value=None), value=plasma_timeout_seconds, next_read=0)), \
-                patch.object(monitor, 'Timer', side_effect=make_timer):
+                patch.object(monitor, 'Timer', side_effect=make_timer), \
+                patch.object(monitor, 'PointerSourceTracker',
+                             side_effect=lambda *_args: context.pointer_sources):
             context.args = args
             self.assertEqual(monitor.run(args, cec_backend_factory=make_power,
                                          activity_provider_factory=make_provider), 0)
@@ -500,7 +542,7 @@ class LiveSettingsChecks(unittest.TestCase):
                 receiver.Report('Mouse-activity: HDMI-A-2')
                 self.assertNotEqual(context.timer.last, 10)
                 receiver.Report('Mouse-activity: DP-9')
-                self.assertEqual(context.timer.last, 10)
+                self.assertNotEqual(context.timer.last, 10)
                 context.denied.add('/mock/keyboard')
                 with self.assertRaisesRegex(RuntimeError, 'previous configuration retained'):
                     self.apply(receiver, consider_input_devices=True)
@@ -520,6 +562,114 @@ class LiveSettingsChecks(unittest.TestCase):
             save_config(path, {'schema_version': 1, **saved})
             self.run_service(path, lambda context: self.assertEqual(context.inputs, []),
                              initial=load_config(path), fail_inputs=['/mock/keyboard'])
+
+    def test_kwin_pointer_wakeups_follow_live_input_selection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'config.json'
+            incident = (
+                'Mouse-crossing: HDMI-A-1 -> HDMI-A-2 | cursor '
+                '(618, 548) -> (2313, 683)')
+
+            def scenario(context):
+                receiver = context.receiver
+                power = context.powers[0]
+                context.pointer_sources.attribution = {
+                    'status': 'identified',
+                    'identity': str(Path('/mock/virtual-absolute-mouse').resolve()),
+                    'path': '/mock/virtual-absolute-mouse',
+                    'name': 'Virtual Absolute Mouse',
+                    'age': 0.001,
+                    'confidence': 'high',
+                }
+                receiver.Report(incident)
+                power.activity.assert_not_called()
+                power.request.assert_not_called()
+                self.assertEqual(context.timer.last, 0)
+                self.assertTrue(any(
+                    'Wakeup suppressed: KWin pointer crossing HDMI-A-1 -> HDMI-A-2 '
+                    '| cursor (618, 548) -> (2313, 683); '
+                    'no mouse devices selected' in message
+                    for message in context.logs))
+
+                self.apply(
+                    receiver, target_output='HDMI-A-2',
+                    devices=['/mock/physical-mouse', '/mock/keyboard'])
+                context.pointer_sources.attribution['identity'] = str(
+                    Path('/mock/physical-mouse').resolve())
+                context.pointer_sources.attribution['path'] = '/mock/physical-mouse'
+                context.pointer_sources.attribution['name'] = 'Physical Mouse'
+                receiver.Report(incident)
+                power.activity.assert_called_once_with(
+                    wake_requested=False, source=unittest.mock.ANY)
+
+                for path, name in (
+                        ('/mock/excluded-physical-mouse', 'Excluded Physical Mouse'),
+                        ('/mock/virtual-absolute-mouse', 'Virtual Absolute Mouse'),
+                        ('/mock/virtual-relative-mouse', 'Virtual Relative Mouse')):
+                    context.pointer_sources.attribution.update({
+                        'identity': str(Path(path).resolve()),
+                        'path': path, 'name': name,
+                    })
+                    receiver.Report(incident)
+                    self.assertEqual(power.activity.call_count, 1)
+
+                for unknown in (
+                        {'status': 'unknown', 'reason': 'no recent pointer input event'},
+                        {'status': 'ambiguous', 'identities': ['one', 'two'],
+                         'reason': 'multiple pointer devices moved within the correlation window'}):
+                    with self.subTest(unknown=unknown['status']):
+                        context.pointer_sources.attribution = unknown
+                        receiver.Report(incident)
+                        self.assertEqual(power.activity.call_count, 1)
+
+                self.apply(receiver, devices=[
+                    '/mock/physical-mouse', '/mock/virtual-absolute-mouse'])
+                context.pointer_sources.attribution = {
+                    'status': 'identified',
+                    'identity': str(Path('/mock/virtual-absolute-mouse').resolve()),
+                    'path': '/mock/virtual-absolute-mouse',
+                    'name': 'Virtual Absolute Mouse',
+                    'age': 0.001,
+                    'confidence': 'high',
+                }
+                context.now = 5
+                receiver.Report('Mouse-activity: HDMI-A-2')
+                self.assertEqual(context.timer.last, 5)
+
+                self.apply(receiver, devices=[])
+                context.now = 9
+                receiver.Report(incident)
+                receiver.Report('Mouse-activity: HDMI-A-2')
+                self.assertEqual(context.timer.last, 5)
+                self.assertEqual(power.activity.call_count, 1)
+
+                self.apply(receiver, devices=['/mock/absolute-mouse'])
+                absolute = context.inputs[-1]
+                absolute.events = [SimpleNamespace(type=3, code=0, value=900)]
+                receiver.Report('Fokus: HDMI-A-2')
+                context.now = 10
+                context.callbacks[100]()
+                self.assertEqual(power.activity.call_count, 1)
+
+                self.apply(receiver, devices=['/mock/keyboard'])
+                context.inputs[-1].events = [
+                    SimpleNamespace(type=1, code=28, value=1)]
+                context.now = 11
+                context.callbacks[100]()
+                self.assertEqual(power.activity.call_count, 2)
+
+                self.apply(receiver, devices=['/mock/controller'])
+                context.inputs[-1].events = [
+                    SimpleNamespace(type=3, code=2, value=900)]
+                context.now = 12
+                context.callbacks[100]()
+                self.assertEqual(power.activity.call_count, 3)
+
+            self.run_service(
+                path, scenario, initial={
+                    'devices': [], 'cec_enabled': True,
+                    'target_output': 'HDMI-A-2',
+                })
 
     def test_firefox_audio_toggle_applies_live_and_uses_mouse_display(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -809,7 +959,15 @@ class LiveSettingsChecks(unittest.TestCase):
 
             def scenario(context):
                 receiver = context.receiver
-                self.apply(receiver, mouse_outputs=['DP-1', 'DP-2'])
+                self.apply(
+                    receiver, devices=['/mock/keyboard', '/mock/mouse'],
+                    mouse_outputs=['DP-1', 'DP-2'])
+                context.pointer_sources.attribution = {
+                    'status': 'identified',
+                    'identity': str(Path('/mock/mouse').resolve()),
+                    'path': '/mock/mouse', 'name': 'Selected Mouse',
+                    'age': 0.001, 'confidence': 'high',
+                }
                 for now, output in ((10, 'DP-1'), (20, 'DP-2')):
                     context.now = now
                     receiver.Report('Mouse-activity: ' + output)
