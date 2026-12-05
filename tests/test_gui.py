@@ -47,6 +47,7 @@ class GuiChecks(unittest.TestCase):
         backend._set_keep_display_states([{
             'output': 'HDMI-A-2', 'connector': 'HDMI-A-2',
             'state': 'disabled', 'active': False, 'pending': False,
+            'active_known': True, 'pending_known': True,
             'mutable': True, 'message': 'Disabled.',
         }])
         engine = QQmlApplicationEngine()
@@ -100,17 +101,28 @@ class GuiChecks(unittest.TestCase):
             self.assertFalse(backend.keepDisplayBusy)
         backend._set_keep_display_states([{
             'output': 'HDMI-A-2', 'connector': 'HDMI-A-2',
+            'state': 'enabled', 'active': True, 'pending': True,
+            'active_known': True, 'pending_known': True,
+            'external': True, 'mutable': True,
+            'message': 'Enabled and active (configured outside topCEC).',
+        }])
+        app.processEvents()
+        self.assertTrue(toggle.property('checked'))
+        self.assertIn('outside topCEC', status.property('text'))
+        backend._set_keep_display_states([{
+            'output': 'HDMI-A-2', 'connector': 'HDMI-A-2',
             'state': 'disabled', 'active': False, 'pending': False,
+            'active_known': True, 'pending_known': True,
             'mutable': False,
             'capability_message': (
-                'The topCEC privileged host helper is not installed. '
-                'Install the host RPM and restart topcec.service.'),
+                'Polkit privilege escalation (pkexec) is unavailable; '
+                'display connector status can still be read.'),
             'message': 'Disabled.',
         }])
         app.processEvents()
         self.assertFalse(toggle.property('enabled'))
         self.assertIn('Read-only · Disabled', status.property('text'))
-        self.assertIn('privileged host helper is not installed', status.property('text'))
+        self.assertIn('pkexec', status.property('text'))
         engine.deleteLater()
 
     def test_settings_are_saved_automatically_after_changes(self):
