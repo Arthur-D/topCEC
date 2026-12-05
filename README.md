@@ -96,6 +96,17 @@ The script stays attached to the GUI until it exits.
   app is on a selected display. Check **Allow standby** to save an exception
   for that app. This setting only affects topCEC. Use **Force block standby**
   to keep the TV awake while an app has a window on a selected display.
+  PowerDevil may omit the application name; topCEC then shows an
+  **Unknown application — reason** entry without requiring **Show all installed
+  apps**. Its persistent policy is namespaced by PowerDevil source, inhibition
+  type, and exact reason. The aggregate inhibition data has no requester
+  D-Bus sender, PID, desktop entry, or window link, so identical reasons never
+  associate an unnamed request with a named app. Identical fallback keys cannot
+  be distinguished further. Named apps still use normal installed-app and KWin
+  window identity matching. An explicit fallback exception takes effect live;
+  otherwise unidentified requests retain the fail-safe default. A force policy
+  takes precedence over fallback exceptions and the global unknown-status
+  allowance. These policies never change KDE's inhibition requests.
   See [browser setup](PACKAGING.md#browser-media) for browser audio and video
   options. Stale or ambiguous data keeps the TV awake by default. Enable
   **Allow standby when app or browser status is unknown** to ignore only

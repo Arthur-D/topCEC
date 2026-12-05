@@ -16,6 +16,7 @@ sys.path.insert(0, str(ROOT / 'cec-tv'))
 import monitor
 from chromium_media import ChromiumMedia
 from configuration import DEFAULT_CONFIG, load_config, save_config
+from standby_apps import fallback_inhibition_id
 
 
 class Device:
@@ -917,6 +918,104 @@ class LiveSettingsChecks(unittest.TestCase):
 
             self.run_service(path, scenario, inventory=inventory,
                              initial={'cec_enabled': True})
+
+    def test_unnamed_powerdevil_inhibitor_policy_is_live_and_persistent(self):
+        inventory = {
+            'outputs': [], 'adapters': [], 'inputs': [], 'errors': [],
+            'apps': [{'id': 'steam.desktop', 'name': 'Steam'}],
+            'apps_error': None,
+        }
+        requests = [
+            {'kind': 'sleep', 'app': 'io.github.ArthurD.NativMix',
+             'reason': 'Keep trusted-LAN remote controller processing available.',
+             'mode': 'block'},
+            {'kind': 'idle', 'app': '', 'reason': 'Playing a game', 'mode': 'block'},
+            {'kind': 'idle', 'app': 'steam', 'reason': 'Playing a game', 'mode': 'block'},
+        ]
+        plasma = Mock(requests=requests)
+        plasma.health.return_value = None
+        fallback_id = fallback_inhibition_id(requests[1])
+        other_id = fallback_inhibition_id({**requests[1], 'reason': 'Watching a video'})
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(monitor, 'PlasmaInhibitions', return_value=plasma), \
+                patch.object(monitor, 'firefox_window_snapshot', return_value='[]'):
+            path = Path(directory) / 'config.json'
+
+            def scenario(context):
+                receiver = context.receiver
+                context.callbacks[500]()
+                context.workers[-1].poll.return_value = 0
+                context.callbacks[500]()
+                receiver.Report('Desktop-snapshot: ' + json.dumps([{
+                    'pid': 123, 'desktop': 'steam', 'class': 'steam',
+                    'title': 'Steam', 'output': 'TV',
+                }]))
+                receiver.Report('Fokus: TV')
+                self.apply(receiver, mouse_outputs=['TV'],
+                           firefox_audio_blocks_standby=False)
+                context.callbacks[100]()
+                status = json.loads(receiver.GetStatus())
+                self.assertEqual(
+                    {(item['app'], item['reason']) for item in status['blocking_apps']},
+                    {('Unknown application', 'Playing a game'),
+                     ('steam', 'Playing a game')})
+                self.assertIn(fallback_id, {
+                    item['id'] for item in status['active_inhibitor_apps']})
+                self.assertNotIn('trusted-LAN', status['fail_safe_reason'])
+
+                self.apply(receiver, idle_inhibition_exceptions=['steam.desktop', other_id])
+                context.callbacks[100]()
+                status = json.loads(receiver.GetStatus())
+                self.assertEqual(
+                    [item['policyId'] for item in status['blocking_apps']],
+                    [fallback_id])
+                self.apply(receiver, idle_inhibition_exceptions=[
+                    'steam.desktop', other_id, fallback_id])
+                context.callbacks[100]()
+                status = json.loads(receiver.GetStatus())
+                self.assertEqual(status['blocking_apps'], [])
+                self.assertIsNone(status['fail_safe_reason'])
+                self.assertEqual(status['allowed_inhibitor_apps'][0]['policyId'], fallback_id)
+                self.assertTrue(any(
+                    entry['message'].startswith('App standby allowed by fallback policy:')
+                    for entry in status['event_log']))
+                self.assertEqual(
+                    set(load_config(path)['idle_inhibition_exceptions']),
+                    {'steam.desktop', other_id, fallback_id})
+
+                self.apply(receiver, force_inhibition_apps=[fallback_id],
+                           allow_standby_on_unknown_app_status=True)
+                context.callbacks[100]()
+                status = json.loads(receiver.GetStatus())
+                self.assertEqual(status['blocking_apps'][0]['policyId'], fallback_id)
+                self.assertTrue(status['blocking_apps'][0]['forcePolicy'])
+                self.assertIn('Unknown application — Playing a game',
+                              status['fail_safe_reason'])
+                self.apply(receiver, force_inhibition_apps=[],
+                           allow_standby_on_unknown_app_status=False)
+                context.callbacks[100]()
+                self.assertIsNone(json.loads(receiver.GetStatus())['fail_safe_reason'])
+
+            self.run_service(path, scenario, inventory=inventory)
+            saved = load_config(path)
+
+            def after_restart(context):
+                context.callbacks[500]()
+                context.workers[-1].poll.return_value = 0
+                context.callbacks[500]()
+                context.receiver.Report('Desktop-snapshot: ' + json.dumps([{
+                    'pid': 123, 'desktop': 'steam', 'class': 'steam',
+                    'title': 'Steam', 'output': 'TV',
+                }]))
+                context.receiver.Report('Fokus: TV')
+                context.callbacks[100]()
+                status = json.loads(context.receiver.GetStatus())
+                self.assertEqual(status['blocking_apps'], [])
+                self.assertIsNone(status['fail_safe_reason'])
+                self.assertIn(fallback_id, json.loads(
+                    context.receiver.GetConfig())['idle_inhibition_exceptions'])
+
+            self.run_service(path, after_restart, inventory=inventory, initial=saved)
 
     def test_force_inhibit_tracks_windows_and_persists_observed_apps(self):
         inventory = {'outputs': [], 'adapters': [], 'inputs': [], 'errors': [],

@@ -9,8 +9,11 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'cec-tv'))
-from standby_apps import (InhibitionHistory, PlasmaInhibitions, decode_windows,
-                          forced_inhibitions, matching_inhibitions, observed_apps)
+from standby_apps import (
+    InhibitionHistory, PlasmaInhibitions, decode_windows, evaluate_inhibitions,
+    fallback_inhibition_details, fallback_inhibition_id, fallback_policy_apps,
+    forced_inhibitions, matching_inhibitions, observed_apps,
+)
 
 
 class StandbyAppsChecks(unittest.TestCase):
@@ -126,6 +129,106 @@ class StandbyAppsChecks(unittest.TestCase):
         self.assertEqual(matching_inhibitions(
             requests, ['Unrecognized'], [], [], True, 'TV'), [])
 
+    def test_unnamed_requests_use_structured_persistent_fallback_policies(self):
+        request = {
+            'kind': 'idle', 'app': '', 'reason': 'Playing a game', 'mode': 'block',
+        }
+        policy_id = fallback_inhibition_id(request)
+        self.assertEqual(fallback_inhibition_details(policy_id), {
+            'source': 'powerdevil', 'type': 'idle', 'reason': 'Playing a game',
+        })
+        self.assertEqual(fallback_policy_apps([policy_id]), [{
+            'id': policy_id,
+            'name': 'Unknown application — Playing a game',
+            'fallback': True,
+            'inhibition_source': 'powerdevil',
+            'inhibition_type': 'idle',
+            'inhibition_reason': 'Playing a game',
+        }])
+        blocking, allowed = evaluate_inhibitions(
+            [request], [], [], [], True, ['TV'])
+        self.assertEqual(blocking[0]['app'], 'Unknown application')
+        self.assertTrue(blocking[0]['identityUnknown'])
+        self.assertEqual(allowed, [])
+        self.assertEqual(evaluate_inhibitions(
+            [request], [policy_id], [], [], True, ['TV']), ([], [{
+                'app': 'Unknown application',
+                'reason': 'Playing a game',
+                'policyId': policy_id,
+                'fallback': True,
+                'occurrences': 1,
+            }]))
+        self.assertNotEqual(
+            policy_id, fallback_inhibition_id({**request, 'reason': 'Video'}))
+        self.assertNotEqual(
+            policy_id, fallback_inhibition_id({**request, 'kind': 'sleep:idle'}))
+        self.assertIsNone(fallback_inhibition_id({**request, 'app': 'steam'}))
+        self.assertIsNone(fallback_inhibition_details(policy_id + '!'))
+
+    def test_unnamed_duplicates_are_consistent_and_force_wins(self):
+        request = {
+            'kind': 'idle', 'app': '', 'reason': 'Playing a game', 'mode': 'block',
+        }
+        policy_id = fallback_inhibition_id(request)
+        blocking, allowed = evaluate_inhibitions(
+            [request, dict(request)], [], [], [], True, 'TV')
+        self.assertEqual(len(blocking), 1)
+        self.assertEqual(blocking[0]['occurrences'], 2)
+        self.assertEqual(allowed, [])
+        self.assertEqual(evaluate_inhibitions(
+            [request, dict(request)], [policy_id], [], [], True, 'TV')[1][0]
+            ['occurrences'], 2)
+        blocking, allowed = evaluate_inhibitions(
+            [request], [policy_id], [], [], True, 'TV', [policy_id])
+        self.assertEqual(len(blocking), 1)
+        self.assertTrue(blocking[0]['forcePolicy'])
+        self.assertEqual(allowed, [])
+
+    def test_named_and_unnamed_requests_with_the_same_reason_are_independent(self):
+        unnamed = {
+            'kind': 'idle', 'app': '', 'reason': 'Playing a game', 'mode': 'block',
+        }
+        named = {**unnamed, 'app': 'steam'}
+        policy_id = fallback_inhibition_id(unnamed)
+        apps = [{'id': 'steam.desktop', 'name': 'Steam'}]
+        windows = [{'desktop': 'steam', 'class': 'steam', 'output': 'TV'}]
+        only_steam_allowed = matching_inhibitions(
+            [unnamed, named], ['steam.desktop'], apps, windows, True, 'TV')
+        self.assertEqual([item.get('policyId') for item in only_steam_allowed], [policy_id])
+        only_unknown_allowed = matching_inhibitions(
+            [unnamed, named], [policy_id], apps, windows, True, 'TV')
+        self.assertEqual([item['app'] for item in only_unknown_allowed], ['steam'])
+
+    def test_sleep_only_and_malformed_inhibition_data_are_not_idle_blockers(self):
+        self.assertEqual(matching_inhibitions([
+            {'kind': 'sleep', 'app': '', 'reason': 'Download', 'mode': 'block'},
+            {'kind': 'idle', 'app': '', 'reason': None, 'mode': 'block'},
+            {'app': '', 'reason': 'Incomplete', 'mode': 'block'},
+            'invalid',
+        ], [], [], [], True, 'TV'), [])
+
+    def test_exact_powerdevil_response_preserves_unnamed_idle_request(self):
+        callbacks = []
+        interface = Mock()
+        interface.Get.side_effect = lambda *a, **kw: callbacks.append(kw)
+        dbus = SimpleNamespace(Interface=lambda *_: interface, DBusException=RuntimeError)
+        monitor = PlasmaInhibitions(Mock(), dbus)
+        monitor.poll(0)
+        callbacks[-1]['reply_handler']([
+            ('sleep', 'io.github.ArthurD.NativMix',
+             'Keep trusted-LAN remote controller processing available.', 'block', 3),
+            ('idle', '', 'Playing a game', 'block', 3),
+            ('idle', 'steam', 'Playing a game', 'block', 3),
+        ])
+        self.assertIsNone(monitor.health(0.1))
+        self.assertEqual(len(monitor.requests), 3)
+        unknown = matching_inhibitions(
+            monitor.requests, [], [], [], True, 'TV')
+        self.assertEqual(len(unknown), 2)
+        self.assertEqual(unknown[0]['app'], 'Unknown application')
+        self.assertEqual(unknown[0]['reason'], 'Playing a game')
+        self.assertEqual(unknown[1]['app'], 'steam')
+
     def test_browser_executable_request_matches_installed_browser_window(self):
         for path, desktop, name, window_class in (
             ('/app/chromium/chrome', 'org.chromium.Chromium', 'Chromium', 'chromium'),
@@ -183,6 +286,24 @@ class StandbyAppsChecks(unittest.TestCase):
         monitor.poll(13)
         callbacks[-1]['reply_handler']([])
         self.assertIsNone(monitor.health(13))
+
+    def test_malformed_powerdevil_entries_fail_closed_without_replacing_requests(self):
+        callbacks = []
+        interface = Mock()
+        interface.Get.side_effect = lambda *a, **kw: callbacks.append(kw)
+        dbus = SimpleNamespace(Interface=lambda *_: interface, DBusException=RuntimeError)
+        monitor = PlasmaInhibitions(Mock(), dbus)
+        monitor.poll(0)
+        callbacks[-1]['reply_handler']([
+            ('idle', 'player', 'Playing', 'block', 1),
+        ])
+        valid_requests = list(monitor.requests)
+        monitor.poll(2)
+        callbacks[-1]['reply_handler']([
+            ('idle', '', 'Missing cookie', 'block'),
+        ])
+        self.assertEqual(monitor.requests, valid_requests)
+        self.assertIn('Invalid Plasma inhibition entry', monitor.error)
 
 
 if __name__ == '__main__':

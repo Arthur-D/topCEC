@@ -23,6 +23,7 @@ sys.path.insert(0, str(ROOT / 'cec-tv'))
 from cec_power_state import CecPowerStateMachine
 from configuration import DEFAULT_CONFIG, load_config, save_config, validate_config
 from monitor import request_manual_power
+from standby_apps import fallback_inhibition_id, fallback_policy_apps
 import topcec_gui
 from topcec_gui import GuiBackend, config_from_settings
 
@@ -2563,6 +2564,7 @@ class GuiChecks(unittest.TestCase):
         app.processEvents()
         self.assertEqual(repeater.property('count'), 1)
         search.setProperty('text', 'editor-menu.desktop')
+
         app.processEvents()
         self.assertEqual(repeater.property('count'), 1)
         editor = item(0)
@@ -2584,6 +2586,56 @@ class GuiChecks(unittest.TestCase):
             engine.rootContext(), window, 'JSON.stringify(settingsValues())').evaluate()[0])
         self.assertEqual(values['forceInhibitionApps'], ['player.desktop'])
         window.findChild(QObject, 'autoSaveTimer').stop()
+        engine.deleteLater()
+
+    def test_unidentified_inhibitor_is_shown_without_all_installed_apps(self):
+        app = QGuiApplication.instance() or QGuiApplication([])
+        backend = GuiBackend(dbus_only=True)
+        backend._connection_state = 'connected'
+        backend._service_status = 'running'
+        backend._config_source = 'saved'
+        backend.config = {**DEFAULT_CONFIG, 'devices': []}
+        policy_id = fallback_inhibition_id({
+            'kind': 'idle', 'app': '', 'reason': 'Playing a game', 'mode': 'block',
+        })
+        fallback_app, = fallback_policy_apps([policy_id])
+        backend._service_data = {
+            'installed_apps': [],
+            'observed_apps': [fallback_app],
+            'active_inhibitor_apps': [fallback_app],
+            'installed_apps_error': None,
+            'inhibitions_error': None,
+            'blocking_apps': [{
+                'app': 'Unknown application', 'reason': 'Playing a game',
+                'policyId': policy_id, 'fallback': True,
+                'locationUnknown': True, 'identityUnknown': True,
+            }],
+        }
+        engine = QQmlApplicationEngine()
+        engine.rootContext().setContextProperty('topcec', backend)
+        engine.load(QUrl.fromLocalFile(str(ROOT / 'cec-tv/topcec.qml')))
+        window = engine.rootObjects()[0]
+        window.show()
+        window.setProperty('currentSection', 2)
+        app.processEvents()
+
+        app_list = window.findChild(QObject, 'installedAppsScroll')
+        self.assertFalse(window.findChild(QObject, 'showAllApps').property('checked'))
+        self.assertEqual(app_list.property('count'), 1)
+        row = self.app_row(engine, window, 0)
+        self.assertEqual(row.findChild(QObject, 'appName:' + policy_id).property('text'),
+                         'Unknown application — Playing a game')
+        allow = row.findChild(QObject, 'idleApp:' + policy_id)
+        force = row.findChild(QObject, 'forceApp:' + policy_id)
+        self.assertFalse(allow.property('checked'))
+        QMetaObject.invokeMethod(allow, 'click')
+        values = json.loads(QQmlExpression(
+            engine.rootContext(), window, 'JSON.stringify(settingsValues())').evaluate()[0])
+        self.assertEqual(values['idleInhibitionExceptions'], [policy_id])
+        QMetaObject.invokeMethod(force, 'click')
+        values = json.loads(QQmlExpression(
+            engine.rootContext(), window, 'JSON.stringify(settingsValues())').evaluate()[0])
+        self.assertEqual(values['forceInhibitionApps'], [policy_id])
         engine.deleteLater()
 
     def test_firefox_detection_failure_is_not_reported_as_no_blockers(self):
