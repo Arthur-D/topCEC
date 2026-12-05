@@ -1,5 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Plasma idle-inhibition observation and per-display matching."""
+"""Plasma idle-inhibition observation and per-display matching.
+
+PowerDevil's aggregate inhibition entries contain an application string but no
+requester sender, PID, or window identity. Unnamed entries therefore use a
+versioned policy key containing the source, inhibition type, and exact reason.
+Equal reasons do not otherwise identify equal applications.
+"""
+import base64
 import json
 import os
 from pathlib import Path
@@ -13,6 +20,8 @@ PATH = '/org/kde/Solid/PowerManagement/PolicyAgent'
 PROPERTIES = 'org.freedesktop.DBus.Properties'
 MAX_AGE = 8.0
 INTERVAL = 2.0
+FALLBACK_POLICY_PREFIX = 'topcec-inhibition-v1:'
+INHIBITION_SOURCE = 'powerdevil'
 
 
 def app_key(value):
@@ -24,6 +33,71 @@ def inhibitor_display_name(name):
     path = name.strip()
     browser = executable_browser(path) if path.startswith('/') else None
     return BROWSERS[browser][0] if browser in BROWSERS else name
+
+
+def fallback_inhibition_id(request):
+    """Return a collision-resistant policy ID for an unnamed inhibition."""
+    if (not isinstance(request, dict)
+            or not isinstance(request.get('app'), str)
+            or request['app'].strip()
+            or not all(isinstance(request.get(key), str)
+                       for key in ('kind', 'reason'))):
+        return None
+    payload = {
+        'source': INHIBITION_SOURCE,
+        'type': request['kind'],
+        'reason': request['reason'],
+    }
+    encoded = base64.urlsafe_b64encode(
+        json.dumps(payload, sort_keys=True, separators=(',', ':')).encode('utf-8')
+    ).decode('ascii').rstrip('=')
+    return FALLBACK_POLICY_PREFIX + encoded
+
+
+def fallback_inhibition_details(policy_id):
+    if not isinstance(policy_id, str) or not policy_id.startswith(FALLBACK_POLICY_PREFIX):
+        return None
+    encoded = policy_id[len(FALLBACK_POLICY_PREFIX):]
+    try:
+        padding = '=' * (-len(encoded) % 4)
+        payload = json.loads(base64.b64decode(
+            encoded + padding, altchars=b'-_', validate=True).decode('utf-8'))
+    except (TypeError, ValueError, UnicodeError, json.JSONDecodeError):
+        return None
+    if (not isinstance(payload, dict)
+            or set(payload) != {'source', 'type', 'reason'}
+            or payload.get('source') != INHIBITION_SOURCE
+            or not all(isinstance(payload.get(key), str) for key in ('type', 'reason'))
+            or fallback_inhibition_id({
+                'app': '', 'kind': payload['type'], 'reason': payload['reason'],
+            }) != policy_id):
+        return None
+    return payload
+
+
+def fallback_inhibition_name(policy_id):
+    details = fallback_inhibition_details(policy_id)
+    if details is None:
+        return None
+    reason = details['reason'].strip() or 'Unspecified reason'
+    return 'Unknown application — ' + reason
+
+
+def fallback_policy_apps(policy_ids):
+    result = {}
+    for policy_id in policy_ids:
+        name = fallback_inhibition_name(policy_id)
+        if name is not None:
+            details = fallback_inhibition_details(policy_id)
+            result[policy_id] = {
+                'id': policy_id,
+                'name': name,
+                'fallback': True,
+                'inhibition_source': details['source'],
+                'inhibition_type': details['type'],
+                'inhibition_reason': details['reason'],
+            }
+    return list(result.values())
 
 
 def is_screen_inhibition(request):
@@ -146,32 +220,60 @@ def decode_windows(payload):
     return result
 
 
-def matching_inhibitions(inhibitions, exceptions, apps, windows, windows_fresh, outputs):
-    """Return screen-idle requests that can affect a selected display."""
+def evaluate_inhibitions(inhibitions, exceptions, apps, windows, windows_fresh, outputs,
+                         force_policies=()):
+    """Classify screen-idle requests as blocking or explicitly allowed."""
     outputs = {outputs} if isinstance(outputs, str) else set(outputs)
     if not outputs:
-        return []
+        return [], []
+    raw_exceptions = set(exceptions)
     exceptions = {app_key(item) for item in exceptions}
+    force_policies = set(force_policies)
     aliases = {}
     identities = {}
     for app in apps:
         identity = app_key(app['id'])
         identities[identity] = app
         aliases.setdefault(app_key(app['name']), set()).add(identity)
-    selected = []
+    selected, allowed = [], []
     for request in inhibitions:
-        if not is_screen_inhibition(request):
+        if (not isinstance(request, dict)
+                or not all(isinstance(request.get(key), str)
+                           for key in ('kind', 'app', 'reason'))
+                or ('mode' in request and not isinstance(request['mode'], str))
+                or not is_screen_inhibition(request)):
+            continue
+        fallback_id = fallback_inhibition_id(request)
+        forced = fallback_id in force_policies if fallback_id else False
+        if fallback_id and fallback_id in raw_exceptions and not forced:
+            item = {
+                'app': 'Unknown application',
+                'reason': request['reason'] or 'Unspecified reason',
+                'policyId': fallback_id,
+                'fallback': True,
+                'occurrences': 1,
+            }
+            existing = next((row for row in allowed
+                             if row.get('policyId') == fallback_id), None)
+            if existing:
+                existing['occurrences'] += 1
+            else:
+                allowed.append(item)
             continue
         identity = app_key(request['app'])
-        candidates = ({identity} if identity in identities
-                      else aliases.get(identity, {identity}))
-        if identity.startswith('/'):
+        if fallback_id:
+            candidates = {fallback_id}
+        elif identity in identities:
+            candidates = {identity}
+        else:
+            candidates = aliases.get(identity, {identity})
+        if identity.startswith('/') and not fallback_id:
             browser = executable_browser(identity)
             if browser in BROWSERS:
                 browser_apps = identities.keys() & set(BROWSERS[browser][1])
                 if len(browser_apps) == 1:
                     candidates = browser_apps
-        if candidates <= exceptions or identity in exceptions:
+        if not fallback_id and (candidates <= exceptions or identity in exceptions):
             continue
         ambiguous = len(candidates) != 1
         window_keys = set()
@@ -185,14 +287,38 @@ def matching_inhibitions(inhibitions, exceptions, apps, windows, windows_fresh, 
                    or any(row['output'] in ('', 'ingen', 'unknown') for row in app_windows))
         if not unknown and not any(row['output'] in outputs for row in app_windows):
             continue
-        selected.append({
-            'app': inhibitor_display_name(request['app']),
+        item = {
+            'app': ('Unknown application' if fallback_id
+                    else inhibitor_display_name(request['app'])),
             'reason': request['reason'],
             'locationUnknown': unknown,
-            'identityUnknown': ambiguous or (not candidates & identities.keys()
-                                             and not app_windows),
-        })
-    return selected
+            'identityUnknown': (
+                bool(fallback_id) or ambiguous
+                or (not candidates & identities.keys() and not app_windows)),
+        }
+        if fallback_id:
+            item.update({
+                'policyId': fallback_id,
+                'fallback': True,
+                'forcePolicy': forced,
+                'occurrences': 1,
+            })
+            existing = next((row for row in selected
+                             if row.get('policyId') == fallback_id), None)
+            if existing:
+                existing['occurrences'] += 1
+                existing['forcePolicy'] = existing.get('forcePolicy', False) or forced
+                continue
+        selected.append(item)
+    return selected, allowed
+
+
+def matching_inhibitions(inhibitions, exceptions, apps, windows, windows_fresh, outputs,
+                         force_policies=()):
+    """Return screen-idle requests that can affect a selected display."""
+    blocking, _allowed = evaluate_inhibitions(
+        inhibitions, exceptions, apps, windows, windows_fresh, outputs, force_policies)
+    return blocking
 
 
 class PlasmaInhibitions:
