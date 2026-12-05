@@ -480,6 +480,10 @@ class EvdevActivityProvider:
     def event_activity(self, state, event, focused):
         ecodes = self.ecodes
         if event.type == ecodes.EV_ABS:
+            if (state.get('pointer', False)
+                    and event.code in (getattr(ecodes, 'ABS_X', 0),
+                                       getattr(ecodes, 'ABS_Y', 1))):
+                return None
             axis = state['axes'].get(event.code)
             if axis is None:
                 return None
@@ -495,43 +499,88 @@ class EvdevActivityProvider:
         return None
 
 
-class SunshinePointer:
-    DEVICE_NAMES = {'libvirtualhid Mouse', 'libvirtualhid Mouse (Absolute)'}
+def is_pointer_device(device, ecodes):
+    """Recognize relative and button-bearing absolute pointer event devices."""
+    try:
+        capabilities = device.capabilities()
+    except OSError:
+        return False
+    def codes(event_type):
+        return {
+            item[0] if isinstance(item, tuple) else item
+            for item in capabilities.get(event_type, ())
+            if isinstance(item, int) or (
+                isinstance(item, tuple) and item and isinstance(item[0], int))
+        }
+
+    relative = codes(getattr(ecodes, 'EV_REL', 2))
+    absolute = codes(ecodes.EV_ABS)
+    if relative.intersection((getattr(ecodes, 'REL_X', 0),
+                              getattr(ecodes, 'REL_Y', 1))):
+        return True
+    if not absolute.intersection((getattr(ecodes, 'ABS_X', 0),
+                                  getattr(ecodes, 'ABS_Y', 1))):
+        return False
+    keys = codes(getattr(ecodes, 'EV_KEY', 1))
+    mouse_buttons = {
+        code for code in range(
+            getattr(ecodes, 'BTN_MOUSE', 0x110),
+            getattr(ecodes, 'BTN_TASK', 0x117) + 1)
+        if code in keys
+    }
+    pointer_buttons = {
+        getattr(ecodes, 'BTN_TOUCH', 0x14a),
+        getattr(ecodes, 'BTN_STYLUS', 0x14b),
+        getattr(ecodes, 'BTN_STYLUS2', 0x14c),
+    }
+    return bool(mouse_buttons or keys.intersection(pointer_buttons))
+
+
+class PointerSourceTracker:
     MAX_EVENT_AGE = 0.1
+    SCAN_INTERVAL = 5
 
     def __init__(self, open_device, ecodes):
         self.open_device = open_device
         self.ecodes = ecodes
         self.devices = {}
+        self.selected_identities = set()
         self.next_scan = 0
 
+    def configure(self, selected_identities):
+        selected = set(selected_identities)
+        if selected != self.selected_identities:
+            for state in self.devices.values():
+                state.last_motion = None
+                state.uncertain_motion = None
+                state.absolute.clear()
+        self.selected_identities = selected
+
     def scan(self):
-        for entry in Path('/sys/devices/virtual/input').glob('input*/event*'):
-            path = Path('/dev/input') / entry.name
-            if path in self.devices or not path.exists():
+        for path in sorted(Path('/dev/input').glob('event*')):
+            identity = str(path.resolve())
+            if identity in self.devices:
                 continue
             try:
-                name = (entry.parent / 'name').read_text().strip()
-                if name not in self.DEVICE_NAMES:
-                    continue
                 device = self.open_device(str(path))
             except OSError:
                 continue
-            if device.name == name:
-                self.devices[path] = SunshinePointerDevice(device)
+            if is_pointer_device(device, self.ecodes):
+                self.devices[identity] = PointerSourceDevice(
+                    device, str(path), identity)
             else:
                 device.close()
 
     def poll(self, now):
         if now >= self.next_scan:
-            self.next_scan = now + 5
+            self.next_scan = now + self.SCAN_INTERVAL
             try:
                 self.scan()
             except OSError:
                 # Optional diagnostics must not stop power monitoring.
                 pass
         codes = self.ecodes
-        for path, state in list(self.devices.items()):
+        for identity, state in list(self.devices.items()):
             try:
                 # Drain batches without letting a busy input device starve the main loop.
                 for _ in range(16):
@@ -540,32 +589,86 @@ class SunshinePointer:
                             if event.code == codes.SYN_DROPPED:
                                 state.dropped = True
                                 state.last_motion = None
+                                state.uncertain_motion = time.time()
+                                state.absolute.clear()
                             elif event.code == codes.SYN_REPORT:
                                 state.dropped = False
-                        elif not state.dropped and (
-                                (event.type == codes.EV_REL and event.value
-                                 and event.code in (codes.REL_X, codes.REL_Y))
-                                or (event.type == codes.EV_ABS
-                                    and event.code in (codes.ABS_X, codes.ABS_Y))):
-                            state.last_motion = event.timestamp()
+                                state.uncertain_motion = None
+                        elif not state.dropped:
+                            relative_motion = (
+                                event.type == codes.EV_REL and event.value
+                                and event.code in (codes.REL_X, codes.REL_Y))
+                            absolute_motion = (
+                                event.type == codes.EV_ABS
+                                and event.code in (codes.ABS_X, codes.ABS_Y)
+                                and state.absolute.get(event.code) != event.value)
+                            if absolute_motion:
+                                state.absolute[event.code] = event.value
+                            if relative_motion or absolute_motion:
+                                state.last_motion = event.timestamp()
             except BlockingIOError:
                 pass
             except OSError:
-                self.devices.pop(path).device.close()
+                self.devices.pop(identity).device.close()
 
-    def source(self):
+    def attribute(self):
         # Fresh evdev clients use CLOCK_REALTIME. Compare kernel timestamps,
         # so queued input isn't mistaken for fresh motion after a stalled poll.
         received = time.time()
         self.poll(time.monotonic())
-        recent = [(received - state.last_motion, state.device.name)
-                  for state in self.devices.values() if state.last_motion is not None]
-        if recent:
-            age, name = min((sample for sample in recent if sample[0] >= 0),
-                            default=(float('inf'), ''))
-            if age <= self.MAX_EVENT_AGE:
-                return f'likely Sunshine input ({name}, {age * 1000:.0f} ms before report)'
-        return 'unknown' if self.devices else 'unknown (Sunshine pointer devices unavailable)'
+        recent = []
+        uncertain = []
+        for identity, state in self.devices.items():
+            if state.last_motion is not None:
+                age = received - state.last_motion
+                if 0 <= age <= self.MAX_EVENT_AGE:
+                    recent.append((identity, state, age))
+            if (state.uncertain_motion is not None
+                    and 0 <= received - state.uncertain_motion <= self.MAX_EVENT_AGE):
+                uncertain.append(identity)
+        if len(recent) > 1:
+            return {
+                'status': 'ambiguous',
+                'identities': [identity for identity, _state, _age in recent],
+                'reason': 'multiple pointer devices moved within the correlation window',
+            }
+        if len(recent) == 1:
+            identity, state, age = recent[0]
+            if any(other != identity for other in uncertain):
+                return {
+                    'status': 'ambiguous',
+                    'identities': list(dict.fromkeys([identity, *uncertain])),
+                    'reason': 'another pointer device lost input events in the correlation window',
+                }
+            return {
+                'status': 'identified',
+                'identity': identity,
+                'path': state.path,
+                'name': state.device.name,
+                'age': age,
+                'enabled': identity in self.selected_identities,
+                'confidence': 'high',
+            }
+        if uncertain:
+            return {
+                'status': 'ambiguous',
+                'identities': list(dict.fromkeys(uncertain)),
+                'reason': 'pointer input was lost in the correlation window',
+            }
+        return {'status': 'unknown', 'reason': 'no recent pointer input event'}
+
+    def describe(self, attribution):
+        if attribution['status'] == 'identified':
+            return (f"{attribution['name']} at {attribution['path']!r} "
+                    f"(resolved {attribution['identity']!r}, "
+                    f"{attribution['confidence']} confidence, "
+                    f"{attribution['age'] * 1000:.0f} ms before report)")
+        if attribution['status'] == 'ambiguous':
+            return 'ambiguous (' + attribution['reason'] + ')'
+        return 'unknown (' + attribution['reason'] + ')'
+
+    def source(self):
+        return self.describe(self.attribute())
 
     def close(self):
         for state in self.devices.values():
@@ -573,11 +676,25 @@ class SunshinePointer:
         self.devices.clear()
 
 
-class SunshinePointerDevice:
-    def __init__(self, device):
+class PointerSourceDevice:
+    def __init__(self, device, path, identity):
         self.device = device
+        self.path = path
+        self.identity = identity
         self.last_motion = None
         self.dropped = False
+        self.uncertain_motion = None
+        self.absolute = {}
+
+
+# Keep the old internal names available to external diagnostics/tests.
+SunshinePointer = PointerSourceTracker
+
+
+class SunshinePointerDevice(PointerSourceDevice):
+    def __init__(self, device):
+        path = str(getattr(device, 'path', '/dev/input/unknown'))
+        super().__init__(device, path, str(Path(path).resolve()))
 
 
 def is_firefox_accessible_process(pid, read_exe):
@@ -958,7 +1075,7 @@ def run(args, *, activity_provider_factory=None, media_provider=None,
     match_diagnostics = MatchDiagnostics()
     selector = selectors.DefaultSelector()
     devices = {}
-    sunshine_pointer = SunshinePointer(InputDevice, ecodes)
+    pointer_sources = PointerSourceTracker(InputDevice, ecodes)
     focus = None
     worker = None
     worker_labels = None
@@ -1096,6 +1213,30 @@ def run(args, *, activity_provider_factory=None, media_provider=None,
         elif message:
             log(message)
 
+    def configure_pointer_sources():
+        pointer_sources.configure(
+            state['identity'] for state in devices.values()
+            if state.get('pointer', False))
+
+    def kwin_pointer_eligible(report_kind, report):
+        if not pointer_sources.selected_identities:
+            reason = 'no mouse devices selected'
+            source = 'pointer source: not evaluated'
+            log(f'Wakeup suppressed: KWin {report_kind} {report}; {reason}; {source}')
+            return False, reason, source
+        attribution = pointer_sources.attribute()
+        source = 'pointer source: ' + pointer_sources.describe(attribution)
+        if attribution['status'] != 'identified':
+            reason = ('pointer source ambiguous' if attribution['status'] == 'ambiguous'
+                      else 'pointer source unknown')
+            log(f'Wakeup suppressed: KWin {report_kind} {report}; {reason}; {source}')
+            return False, reason, source
+        if not attribution['enabled']:
+            reason = 'originating input device excluded (' + attribution['name'] + ')'
+            log(f'Wakeup suppressed: KWin {report_kind} {report}; {reason}; {source}')
+            return False, reason, source
+        return True, 'permitted by selected input device', source
+
     def power_status():
         state_machine = getattr(power, 'state_machine', None)
         state = getattr(state_machine, 'state', None)
@@ -1153,7 +1294,9 @@ def run(args, *, activity_provider_factory=None, media_provider=None,
                     device = InputDevice(path)
                     opened.append(device)
                     state = {'path': path, 'identity': identity, 'device': device,
-                             'axes': staged_provider.seed(device, path), 'dropped': False}
+                             'axes': staged_provider.seed(device, path),
+                             'pointer': is_pointer_device(device, ecodes),
+                             'dropped': False}
                 elif reseed or state['path'] != path:
                     state = {**state, 'axes': staged_provider.seed(state['device'], path)}
                 if state['path'] != path:
@@ -1186,6 +1329,7 @@ def run(args, *, activity_provider_factory=None, media_provider=None,
         old_power, power = power, staged_power
         old_config = runtime_config
         runtime_config = saved
+        configure_pointer_sources()
         target_output = saved['target_output']
         args.mute_label = saved['mute_labels']
         args.require_snapshot = saved['require_snapshot']
@@ -1398,17 +1542,26 @@ def run(args, *, activity_provider_factory=None, media_provider=None,
                         and output in mouse_outputs(runtime_config)):
                     source = (f'KWin activity.js reportCursor() on {output!r} '
                               f'via Report({message!r})')
-                    if power and not startup_error and (timer.expired or power.may_be_off):
-                        source += '; pointer source: ' + sunshine_pointer.source()
-                    activity(source)
+                    permitted, reason, pointer_source = kwin_pointer_eligible(
+                        'pointer crossing', message[len('Mouse-crossing: '):])
+                    if permitted:
+                        activity(source + '; ' + pointer_source + '; ' + reason)
             elif message.startswith('Mouse-activity: '):
                 output = message[len('Mouse-activity: '):].strip()
                 if output in mouse_outputs(runtime_config) and output not in ('unknown', 'ingen', ''):
-                    activity(f'KWin cursor activity on {output!r}', allow_wake=False)
+                    permitted, reason, pointer_source = kwin_pointer_eligible(
+                        'pointer activity on', output)
+                    if permitted:
+                        activity(f'KWin cursor activity on {output!r}; '
+                                 f'{pointer_source}; {reason}', allow_wake=False)
             elif (message == 'TV-aktivitet: mus'
                   and TARGET in mouse_outputs(runtime_config)):
                 # Older bridges identify only the original default TV output.
-                activity(f'KWin cursor activity on {TARGET!r}', allow_wake=False)
+                permitted, reason, pointer_source = kwin_pointer_eligible(
+                    'legacy pointer activity on', TARGET)
+                if permitted:
+                    activity(f'KWin cursor activity on {TARGET!r}; '
+                             f'{pointer_source}; {reason}', allow_wake=False)
             elif message.startswith("Desktop-snapshot: "):
                 first = mapping.snapshot_stamp is None
                 raw_snapshot = message[len("Desktop-snapshot: "):]
@@ -1670,7 +1823,9 @@ def run(args, *, activity_provider_factory=None, media_provider=None,
                 device.close()
                 raise
             devices[device.fd] = {'path': path, 'identity': str(Path(path).resolve()),
-                                  'device': device, 'axes': axes, 'dropped': False}
+                                  'device': device, 'axes': axes,
+                                  'pointer': is_pointer_device(device, ecodes),
+                                  'dropped': False}
     except OSError as error:
         startup_error = 'Cannot read input: ' + str(error)
         log(startup_error + '; configuration-only mode. No CEC commands will be sent.')
@@ -1688,6 +1843,7 @@ def run(args, *, activity_provider_factory=None, media_provider=None,
             'input_permission_help': input_permission_help(error),
         })
 
+    configure_pointer_sources()
     loop = GLib.MainLoop()
     def poll():
         nonlocal worker, worker_started, next_scan, frames, scan_stamp
@@ -1698,7 +1854,7 @@ def run(args, *, activity_provider_factory=None, media_provider=None,
         plasma_inhibitions.poll(time.monotonic())
         inhibition_history.observe(plasma_inhibitions.requests, time.monotonic())
         if power and not startup_error:
-            sunshine_pointer.poll(time.monotonic())
+            pointer_sources.poll(time.monotonic())
         if startup_error:
             try:
                 if power is not None and (power.process is not None or power.pending == 'on'):
@@ -2066,7 +2222,7 @@ def run(args, *, activity_provider_factory=None, media_provider=None,
         pass
     finally:
         firefox_pip.close()
-        sunshine_pointer.close()
+        pointer_sources.close()
         if equipment_worker is not None:
             if equipment_worker.poll() is None:
                 equipment_worker.kill()
@@ -2444,7 +2600,7 @@ def self_test():
                               input_error=None, recovery_action=None,
                               input_error_after=0, equipment_result=None,
                               equipment_failure=None, equipment_updates=None,
-                              input_event=None):
+                              input_event=None, pointer_attribution=None):
             from unittest.mock import Mock, patch
 
             clock = SimpleNamespace(now=0)
@@ -2558,12 +2714,27 @@ def self_test():
             glib = SimpleNamespace(MainLoop=lambda: loop, timeout_add=timeout_add)
             device = Mock(fd=10)
             device.name = 'Test keyboard'
-            device.capabilities.return_value = {}
+            device.capabilities.return_value = (
+                {2: [0, 1], 1: [0x110]} if pointer_attribution else {})
             selector = Mock()
             selector.select.return_value = []
             if input_event is not None:
                 selector.select.side_effect = [[(SimpleNamespace(fileobj=device), 1)]]
                 device.read.return_value = iter([input_event])
+            pointer_sources = Mock()
+            pointer_sources.selected_identities = set()
+            pointer_sources.configure.side_effect = (
+                lambda identities: setattr(
+                    pointer_sources, 'selected_identities', set(identities)))
+            pointer_sources.attribute.return_value = pointer_attribution or {
+                'status': 'unknown', 'reason': 'no recent pointer input event'}
+            pointer_sources.describe.side_effect = lambda attribution: (
+                (f"{attribution['name']} at {attribution['path']!r} "
+                 f"(resolved {attribution['identity']!r}, "
+                 f"{attribution['confidence']} confidence, "
+                 f"{attribution['age'] * 1000:.0f} ms before report)")
+                if attribution['status'] == 'identified'
+                else attribution['status'] + ' (' + attribution['reason'] + ')')
             modules = {
                 'dbus': dbus, 'dbus.service': service,
                 'dbus.mainloop': SimpleNamespace(),
@@ -2597,6 +2768,7 @@ def self_test():
                         'Timer': Mock(return_value=timer), 'CecPower': Mock(return_value=power),
                         'Mapping': Mock(return_value=mapping),
                         'MatchDiagnostics': Mock(return_value=diagnostics),
+                        'PointerSourceTracker': Mock(return_value=pointer_sources),
                         'input_permission_help': Mock(return_value={
                             'message': 'Host input permission guidance', 'command': ''}),
                         'log': messages.append}), \
@@ -2753,13 +2925,23 @@ def self_test():
                     ('TV-aktivitet: mus', 0)):
                 with self.subTest(report=report):
                     result = self.run_monitor_steps([
-                        (0, None, None, None, None, [report])], target='DP-1')
+                        (0, None, None, None, None, [report])], target='DP-1',
+                        pointer_attribution={
+                            'status': 'identified',
+                            'identity': str(Path('unused').resolve()),
+                            'path': 'unused', 'name': 'Test mouse',
+                            'age': 0.001, 'confidence': 'high',
+                            'enabled': True,
+                        } if report.startswith('Mouse-crossing:') else None)
                     self.assertEqual(result.power.activity.call_count, expected)
                     if expected:
                         result.power.activity.assert_called_once_with(
                             wake_requested=False,
                             source=(f"KWin activity.js reportCursor() on 'DP-1' "
-                                    f"via Report({report!r})"))
+                                    f"via Report({report!r}); pointer source: Test mouse "
+                                    f"at 'unused' (resolved "
+                                    f"{str(Path('unused').resolve())!r}, high confidence, "
+                                    "1 ms before report); permitted by selected input device"))
             legacy = self.run_monitor_steps([
                 (0, None, None, None, None, ['TV-aktivitet: mus'])])
             legacy.power.activity.assert_not_called()
