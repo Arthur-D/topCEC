@@ -1,34 +1,36 @@
 """Hardware-free tests for persistent display connector configuration."""
 # SPDX-License-Identifier: GPL-3.0-or-later
-import json
 from pathlib import Path
-import runpy
-import shlex
 import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'cec-tv'))
 
 from display_connection import (
     BackendCapability, DisplayConnectionAuthentication, DisplayConnectionConflict,
-    DisplayConnectionUnsupported, KernelArgumentManager, RpmOstreeBackend,
+    DisplayConnectionError, DisplayConnectionUnsupported, KernelArgumentManager,
+    RpmOstreeBackend,
     display_argument, identify_connector, kernel_arguments, video_arguments,
 )
 
 
 class FakeBackend:
     def __init__(self, active=(), pending=(), *, supported=True, mutable=True,
-                 mutate_error=None):
+                 mutate_error=None, active_error=None, pending_error=None,
+                 apply_mutation=True):
         self.active = list(active)
         self.pending = list(pending)
         self.supported = supported
         self.mutable = mutable
         self.mutate_error = mutate_error
+        self.active_error = active_error
+        self.pending_error = pending_error
+        self.apply_mutation = apply_mutation
         self.operations = []
 
     def capability(self):
@@ -37,15 +39,21 @@ class FakeBackend:
             'Supported' if self.supported else 'Unsupported test host')
 
     def active_arguments(self):
+        if self.active_error:
+            raise self.active_error
         return list(self.active)
 
     def pending_arguments(self):
+        if self.pending_error:
+            raise self.pending_error
         return list(self.pending)
 
     def mutate(self, operation, connector):
         self.operations.append((operation, connector))
         if self.mutate_error:
             raise self.mutate_error
+        if not self.apply_mutation:
+            return
         argument = display_argument(connector)
         if operation == 'append':
             self.pending.append(argument)
@@ -115,6 +123,10 @@ class DisplayConnectionChecks(unittest.TestCase):
         argument = display_argument('HDMI-A-2')
         backend = FakeBackend([argument], [argument])
         manager = KernelArgumentManager(backend)
+        state = manager.inspect('HDMI-A-2', False, False)
+        self.assertEqual(state['state'], 'enabled')
+        self.assertTrue(state['external'])
+        self.assertFalse(state['managed'])
         result = manager.change('HDMI-A-2', True, False)
         self.assertEqual(result, {'operation': None, 'managed': False})
         self.assertEqual(backend.operations, [])
@@ -161,41 +173,135 @@ class DisplayConnectionChecks(unittest.TestCase):
         with self.assertRaises(DisplayConnectionAuthentication):
             KernelArgumentManager(cancelled).change('HDMI-A-2', True, False)
 
-    def test_rpm_ostree_backend_uses_argument_arrays_and_polkit_helper(self):
+    def test_status_reads_are_independent_and_do_not_require_pkexec(self):
+        backend = FakeBackend(
+            pending=[display_argument('HDMI-A-2')], mutable=False,
+            active_error=DisplayConnectionError('/proc/cmdline unavailable'))
+        state = KernelArgumentManager(backend).inspect(
+            'HDMI-A-2', False, False)
+        self.assertEqual(state['state'], 'unknown')
+        self.assertFalse(state['active_known'])
+        self.assertTrue(state['pending_known'])
+        self.assertTrue(state['pending'])
+        self.assertFalse(state['mutable'])
+        self.assertIn('/proc/cmdline unavailable', state['message'])
+
+    def test_failed_pending_read_is_not_reported_as_disabled(self):
+        backend = FakeBackend(
+            pending_error=DisplayConnectionError('rpm-ostree read failed'))
+        state = KernelArgumentManager(backend).inspect(
+            'HDMI-A-2', False, False)
+        self.assertEqual(state['state'], 'unknown')
+        self.assertTrue(state['active_known'])
+        self.assertFalse(state['pending_known'])
+        self.assertIn('rpm-ostree read failed', state['message'])
+
+    def test_rpm_ostree_backend_uses_direct_absolute_polkit_command(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             booted = root / 'booted'
             cmdline = root / 'cmdline'
             rpm = root / 'rpm-ostree'
             pkexec = root / 'pkexec'
-            helper = root / 'helper'
-            for path in (booted, cmdline, rpm, pkexec, helper):
+            for path in (booted, cmdline, rpm, pkexec):
                 path.touch()
             cmdline.write_text('quiet video=HDMI-A-2:e\n')
             runner = Mock(side_effect=[
                 SimpleNamespace(returncode=0, stdout='quiet video=HDMI-A-2:e\n',
                                 stderr=''),
-                SimpleNamespace(returncode=127, stdout='', stderr='Not authorized'),
+                SimpleNamespace(returncode=0, stdout='', stderr=''),
             ])
             backend = RpmOstreeBackend(
-                rpm_ostree=str(rpm), pkexec=str(pkexec), helper=str(helper),
+                rpm_ostree=str(rpm), pkexec=str(pkexec),
                 ostree_booted=booted, proc_cmdline=cmdline, run=runner)
+            self.assertFalse(
+                (root / 'topcec-kargs-helper').exists(),
+                'The obsolete helper must not be needed')
             self.assertEqual(backend.pending_arguments(), [
                 'quiet', 'video=HDMI-A-2:e'])
-            with self.assertRaises(DisplayConnectionAuthentication):
-                backend.mutate('delete', 'HDMI-A-2')
+            backend.mutate('delete', 'HDMI-A-2')
             self.assertEqual(runner.call_args.args[0], [
-                str(pkexec), str(helper), 'delete', 'HDMI-A-2'])
+                str(pkexec), str(rpm), 'kargs',
+                '--delete=video=HDMI-A-2:e'])
             self.assertNotIn('shell', runner.call_args.kwargs)
 
-    def test_helper_rejects_unvalidated_input_before_privileged_command(self):
-        with patch('sys.argv', [
-                    'topcec-kargs-helper.py', 'delete',
-                    'HDMI-A-2;rm -rf /']), \
-                self.assertRaises(ValueError):
-            runpy.run_path(
-                str(ROOT / 'cec-tv/topcec-kargs-helper.py'),
-                run_name='helper_test')['main']()
+    def test_pkexec_absence_does_not_prevent_unprivileged_status_reads(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            booted = root / 'booted'
+            cmdline = root / 'cmdline'
+            rpm = root / 'rpm-ostree'
+            for path in (booted, rpm):
+                path.touch()
+            cmdline.write_text('quiet\n')
+            runner = Mock(return_value=SimpleNamespace(
+                returncode=0, stdout='quiet video=HDMI-A-2:e\n', stderr=''))
+            backend = RpmOstreeBackend(
+                rpm_ostree=str(rpm), pkexec=None, ostree_booted=booted,
+                proc_cmdline=cmdline, run=runner)
+            capability = backend.capability()
+            self.assertTrue(capability.supported)
+            self.assertFalse(capability.mutable)
+            self.assertEqual(backend.pending_arguments(), [
+                'quiet', 'video=HDMI-A-2:e'])
+            runner.assert_called_once()
+
+    def test_direct_command_rejects_invalid_input_before_pkexec(self):
+        runner = Mock()
+        backend = RpmOstreeBackend(run=runner)
+        for operation, connector in (
+                ('append', 'HDMI-A-2;rm -rf /'),
+                ('replace', 'HDMI-A-2')):
+            with self.subTest(operation=operation, connector=connector), \
+                    self.assertRaises(ValueError):
+                backend.mutate(operation, connector)
+        runner.assert_not_called()
+
+    def test_direct_command_cancellation_timeout_and_failure_are_explicit(self):
+        cases = (
+            (SimpleNamespace(returncode=126, stdout='', stderr='Dismissed'),
+             DisplayConnectionAuthentication),
+            (subprocess.TimeoutExpired(['/usr/bin/pkexec'], 120),
+             DisplayConnectionError),
+            (SimpleNamespace(returncode=1, stdout='', stderr='rpm-ostree failed'),
+             DisplayConnectionError),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            booted = root / 'booted'
+            rpm = root / 'rpm-ostree'
+            pkexec = root / 'pkexec'
+            for path in (booted, rpm, pkexec):
+                path.touch()
+            for result, error_type in cases:
+                with self.subTest(error_type=error_type):
+                    runner = Mock(
+                        side_effect=result
+                        if isinstance(result, Exception) else None,
+                        return_value=result
+                        if not isinstance(result, Exception) else None)
+                    backend = RpmOstreeBackend(
+                        rpm_ostree=str(rpm), pkexec=str(pkexec),
+                        ostree_booted=booted, run=runner)
+                    with self.assertRaises(error_type):
+                        backend.mutate('append', 'HDMI-A-2')
+
+    def test_failed_or_unverified_modification_is_not_reported_as_success(self):
+        argument = display_argument('HDMI-A-2')
+        failed = FakeBackend(
+            mutate_error=DisplayConnectionError('rpm-ostree failed'))
+        with self.assertRaisesRegex(DisplayConnectionError, 'failed'):
+            KernelArgumentManager(failed).change('HDMI-A-2', True, False)
+
+        unverified = FakeBackend(apply_mutation=False)
+        with self.assertRaisesRegex(DisplayConnectionError, 'unconfirmed'):
+            KernelArgumentManager(unverified).change(
+                'HDMI-A-2', True, False)
+
+        retained = FakeBackend([argument], [argument], apply_mutation=False)
+        with self.assertRaisesRegex(DisplayConnectionError, 'unconfirmed'):
+            KernelArgumentManager(retained).change(
+                'HDMI-A-2', False, True)
 
 
 if __name__ == '__main__':

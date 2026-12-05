@@ -91,7 +91,9 @@ class LiveSettingsChecks(unittest.TestCase):
         manager = Mock()
         manager.backend.capability.return_value = SimpleNamespace(
             supported=True, mutable=True, message='rpm-ostree')
-        manager.snapshot.return_value = ([], ['video=HDMI-A-2:e'])
+        manager.status_snapshot.return_value = SimpleNamespace(
+            active=[], pending=['video=HDMI-A-2:e'],
+            active_error=None, pending_error=None)
         manager.change.return_value = {'operation': 'append', 'managed': True}
         manager.inspect.return_value = {
             'connector': 'HDMI-A-2', 'state': 'enabled-restart-required',

@@ -1205,12 +1205,11 @@ def run(args, *, activity_provider_factory=None, media_provider=None,
                 })
         capability = keep_display_manager.backend.capability()
         snapshot = None
-        snapshot_error = None
         if capability.supported:
             try:
-                snapshot = keep_display_manager.snapshot()
+                snapshot = keep_display_manager.status_snapshot()
             except DisplayConnectionError as error:
-                snapshot_error = str(error)
+                snapshot = error
         desired = set(runtime_config['keep_display_connected'])
         managed = set(runtime_config['keep_display_connected_managed'])
         states = []
@@ -1219,17 +1218,20 @@ def run(args, *, activity_provider_factory=None, media_provider=None,
             if not connector:
                 state = {
                     'state': 'unavailable', 'active': False, 'pending': False,
-                    'mutable': False,
+                    'active_known': False, 'pending_known': False,
+                    'external': False, 'restart_required': None, 'mutable': False,
                     'capability_message': capability.message,
                     'message': display['connector_error']
                     or 'The DRM connector could not be identified safely.',
                 }
-            elif snapshot_error:
+            elif isinstance(snapshot, DisplayConnectionError):
                 state = {
-                    'connector': connector, 'state': 'error',
-                    'active': False, 'pending': False, 'mutable': capability.mutable,
+                    'connector': connector, 'state': 'unknown',
+                    'active': False, 'pending': False,
+                    'active_known': False, 'pending_known': False,
+                    'external': False, 'restart_required': None, 'mutable': False,
                     'capability_message': capability.message,
-                    'message': snapshot_error,
+                    'message': str(snapshot),
                 }
             else:
                 state = keep_display_manager.inspect(

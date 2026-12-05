@@ -4,7 +4,6 @@ from dataclasses import dataclass
 from pathlib import Path
 import re
 import shlex
-import shutil
 import subprocess
 
 
@@ -115,15 +114,23 @@ class BackendCapability:
     message: str
 
 
+@dataclass(frozen=True)
+class KernelArgumentSnapshot:
+    active: object
+    pending: object
+    active_error: object = None
+    pending_error: object = None
+
+
 class RpmOstreeBackend:
     name = 'rpm-ostree'
 
-    def __init__(self, *, rpm_ostree=None, pkexec=None, helper=None,
+    def __init__(self, *, rpm_ostree='/usr/bin/rpm-ostree',
+                 pkexec='/usr/bin/pkexec',
                  ostree_booted='/run/ostree-booted',
                  proc_cmdline='/proc/cmdline', run=subprocess.run):
-        self.rpm_ostree = rpm_ostree or shutil.which('rpm-ostree')
-        self.pkexec = pkexec or shutil.which('pkexec')
-        self.helper = helper or '/usr/libexec/topcec/topcec-kargs-helper'
+        self.rpm_ostree = rpm_ostree
+        self.pkexec = pkexec
         self.ostree_booted = Path(ostree_booted)
         self.proc_cmdline = Path(proc_cmdline)
         self.run = run
@@ -139,11 +146,7 @@ class RpmOstreeBackend:
         if not self.pkexec or not Path(self.pkexec).exists():
             return BackendCapability(
                 True, False, 'Polkit privilege escalation (pkexec) is unavailable; '
-                'the display connector configuration cannot be changed.')
-        if not Path(self.helper).is_file():
-            return BackendCapability(
-                True, False, 'The topCEC privileged host helper is not installed. '
-                'Install the host RPM and restart topcec.service.')
+                'display connector status can still be read.')
         return BackendCapability(
             True, True, 'Persistent kernel arguments can be managed with rpm-ostree.')
 
@@ -176,15 +179,16 @@ class RpmOstreeBackend:
             raise DisplayConnectionError(str(error)) from error
 
     def mutate(self, operation, connector):
-        capability = self.capability()
-        if not capability.mutable:
-            raise DisplayConnectionUnsupported(capability.message)
         validate_connector(connector)
         if operation not in ('append', 'delete'):
             raise ValueError('Unsupported kernel argument operation')
+        capability = self.capability()
+        if not capability.mutable:
+            raise DisplayConnectionUnsupported(capability.message)
+        argument = f'--{operation}={display_argument(connector)}'
         try:
             result = self.run(
-                [self.pkexec, self.helper, operation, connector],
+                [self.pkexec, self.rpm_ostree, 'kargs', argument],
                 capture_output=True, text=True, timeout=120)
         except subprocess.TimeoutExpired as error:
             raise DisplayConnectionError(
@@ -192,11 +196,11 @@ class RpmOstreeBackend:
                 'was reported.') from error
         except OSError as error:
             raise DisplayConnectionError(
-                'Could not start the privileged host helper: ' + str(error)) from error
+                'Could not start the Polkit rpm-ostree command: ' + str(error)) from error
         if result.returncode:
             message = (result.stderr or result.stdout or '').strip()
             lowered = message.lower()
-            if (result.returncode in (126, 127)
+            if (result.returncode == 126
                     or 'not authorized' in lowered
                     or 'dismissed' in lowered
                     or 'authentication' in lowered
@@ -227,6 +231,37 @@ class KernelArgumentManager:
             raise DisplayConnectionUnsupported(capability.message)
         return self.backend.active_arguments(), self.backend.pending_arguments()
 
+    def status_snapshot(self):
+        capability = self.backend.capability()
+        if not capability.supported:
+            raise DisplayConnectionUnsupported(capability.message)
+        try:
+            active = self.backend.active_arguments()
+            active_error = None
+        except DisplayConnectionError as error:
+            active = None
+            active_error = str(error)
+        try:
+            pending = self.backend.pending_arguments()
+            pending_error = None
+        except DisplayConnectionError as error:
+            pending = None
+            pending_error = str(error)
+        return KernelArgumentSnapshot(
+            active, pending, active_error, pending_error)
+
+    @staticmethod
+    def _snapshot_parts(snapshot):
+        if isinstance(snapshot, KernelArgumentSnapshot):
+            return (
+                snapshot.active, snapshot.pending,
+                snapshot.active_error, snapshot.pending_error,
+            )
+        if snapshot is None:
+            return None, None, None, None
+        active, pending = snapshot
+        return active, pending, None, None
+
     def inspect(self, connector, desired, managed, snapshot=None):
         validate_connector(connector)
         if type(desired) is not bool or type(managed) is not bool:
@@ -236,64 +271,84 @@ class KernelArgumentManager:
             return {
                 'connector': connector, 'desired': desired, 'managed': managed,
                 'state': 'unsupported', 'active': False, 'pending': False,
+                'active_known': False, 'pending_known': False,
+                'external': False, 'restart_required': None,
                 'mutable': False, 'capability_message': capability.message,
                 'message': capability.message,
             }
-        try:
-            active, pending = snapshot or self.snapshot()
-        except DisplayConnectionError as error:
-            return {
-                'connector': connector, 'desired': desired, 'managed': managed,
-                'state': 'error', 'active': False, 'pending': False,
-                'mutable': capability.mutable,
-                'capability_message': capability.message, 'message': str(error),
-            }
-        active_entries, active_enabled, active_conflicts = self._counts(
-            active, connector)
-        pending_entries, pending_enabled, pending_conflicts = self._counts(
-            pending, connector)
-        exact = len(active_enabled) == 1 and len(pending_enabled) == 1
+        if snapshot is None:
+            snapshot = self.status_snapshot()
+        active, pending, active_error, pending_error = self._snapshot_parts(snapshot)
+        active_known = active is not None
+        pending_known = pending is not None
+        active_entries = active_enabled = active_conflicts = []
+        pending_entries = pending_enabled = pending_conflicts = []
+        if active_known:
+            active_entries, active_enabled, active_conflicts = self._counts(
+                active, connector)
+        if pending_known:
+            pending_entries, pending_enabled, pending_conflicts = self._counts(
+                pending, connector)
         duplicate = len(active_enabled) > 1 or len(pending_enabled) > 1
         conflict = duplicate or len(active_conflicts) + len(pending_conflicts) > 0
-        if conflict and (desired or len(pending_enabled) > 0):
+        active_enabled_state = (
+            bool(active_enabled) and not active_conflicts if active_known else False)
+        pending_enabled_state = (
+            bool(pending_enabled) and not pending_conflicts if pending_known else False)
+        enabled_known = (active_enabled_state or pending_enabled_state)
+        external = enabled_known and not managed
+        actual_managed = enabled_known and managed
+        restart_required = (
+            active_enabled_state != pending_enabled_state
+            if active_known and pending_known and not conflict else None)
+
+        if conflict:
             state = 'conflict'
             message = (
-                'Another or malformed video argument already configures this connector. '
-                'topCEC did not overwrite it.')
-        elif desired:
-            if exact:
-                state = 'enabled'
-                message = 'Enabled and active.'
-            elif pending_enabled:
-                state = 'enabled-restart-required'
-                message = 'Enabled — restart required.'
-            elif active_enabled:
-                state = 'enabled-restart-required'
-                message = (
-                    'Enabled in the current boot but not in the pending boot configuration.')
+                'Another, duplicate, or malformed video argument configures this '
+                'connector. topCEC did not overwrite it.')
+        elif active_error or pending_error:
+            state = 'unknown'
+            errors = list(filter(None, (active_error, pending_error)))
+            message = 'Kernel argument status is unavailable: ' + '; '.join(errors)
+        elif pending_enabled_state:
+            state = 'enabled' if active_enabled_state else 'enabled-restart-required'
+            if active_enabled_state:
+                message = ('Enabled and active'
+                           + (' (configured outside topCEC).' if external else '.'))
             else:
-                state = 'conflict' if active_entries or pending_entries else 'error'
-                message = (
-                    'The requested connector argument is absent from the pending configuration.'
-                    if state == 'error' else
-                    'Another video argument configures this connector.')
+                message = 'Enabled — restart required'
+                if external:
+                    message += ' (configured outside topCEC).'
+                else:
+                    message += '.'
+        elif active_enabled_state:
+            state = 'disabled-restart-required'
+            message = (
+                'Disabled for the next boot — restart required to remove the '
+                'currently active argument.')
         else:
-            if pending_enabled and not managed:
-                state = 'conflict'
-                message = (
-                    'The enabled argument is configured outside topCEC and was not removed.')
-            elif active_enabled:
-                state = 'disabled-restart-required'
-                message = 'Disabled — restart required.'
-            else:
-                state = 'disabled'
-                message = 'Disabled.'
+            state = 'disabled'
+            message = 'Disabled.'
+        if not active_known and not pending_known and not (active_error or pending_error):
+            return {
+                'connector': connector, 'desired': desired, 'managed': managed,
+                'state': 'unknown', 'active': False, 'pending': False,
+                'active_known': False, 'pending_known': False,
+                'external': False, 'restart_required': None,
+                'mutable': False, 'capability_message': capability.message,
+                'message': 'Kernel argument status is unavailable.',
+            }
         return {
-            'connector': connector, 'desired': desired, 'managed': managed,
+            'connector': connector, 'desired': desired,
+            'managed': actual_managed, 'external': external,
             'state': state,
-            'active': len(active_enabled) == 1 and not active_conflicts,
-            'pending': len(pending_enabled) == 1 and not pending_conflicts,
-            'mutable': capability.mutable,
+            'active': active_enabled_state, 'pending': pending_enabled_state,
+            'active_known': active_known, 'pending_known': pending_known,
+            'restart_required': restart_required,
+            'mutable': (capability.mutable
+                        and active_known and pending_known and not conflict
+                        and not active_error and not pending_error),
             'capability_message': capability.message, 'message': message,
         }
 
@@ -342,7 +397,7 @@ class KernelArgumentManager:
         return {'operation': None, 'managed': False}
 
     def _verify_change(self, connector, enabled):
-        _active, pending = self.snapshot()
+        pending = self.backend.pending_arguments()
         _entries, exact, conflicts = self._counts(pending, connector)
         valid = len(exact) == (1 if enabled else 0) and not conflicts
         if not valid:

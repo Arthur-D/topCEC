@@ -67,30 +67,41 @@ boot-configuration backend. The initial backend supports an ostree-booted host
 with `rpm-ostree`, detected from actual runtime capabilities rather than only a
 distribution name. `/proc/cmdline` represents the active boot and
 `rpm-ostree kargs` represents the pending configuration, so the GUI can report
-**active**, **restart required**, and conflict states independently. Existing
-matching arguments are recognized. Conflicting or duplicate
-connector-specific entries are left unchanged, and unrelated arguments are
-never replaced.
+**active**, **restart required**, and conflict states independently. Each source
+is read without administrator privileges, and a read failure is reported as
+unknown without treating the setting as disabled. Existing matching arguments
+are recognized as enabled and as externally configured unless topCEC recorded
+that it added them. Conflicting or duplicate connector-specific entries are
+left unchanged, and unrelated arguments are never replaced.
 
 The host monitor exposes status and mutation requests over its session D-Bus
 interface. The Flatpak GUI therefore needs no host-filesystem, process-spawn,
 or privileged Flatpak permissions. Mutations run in the host installation, not
-in the Flatpak sandbox. The session service remains unprivileged and invokes
-`pkexec /usr/libexec/topcec/topcec-kargs-helper append|delete CONNECTOR`
-only when a verified change is necessary. The RPM installs the helper and its
-single-command Polkit action. The helper revalidates the fixed operation and
-DRM connector, uses no shell, and invokes only absolute-path rpm-ostree kargs
-operations. Authentication cancellation or command failure is returned to the
-GUI.
+in the Flatpak sandbox. The unprivileged session service invokes an absolute
+executable path such as:
+
+```text
+pkexec /usr/bin/rpm-ostree kargs --append=video=HDMI-A-2:e
+pkexec /usr/bin/rpm-ostree kargs --delete=video=HDMI-A-2:e
+```
+
+This uses KDE's native Polkit authentication dialog and no shell. topCEC never
+requests, receives, stores, or logs an administrator password. The connector is
+validated before invocation, only connector-specific append and delete
+arguments are allowed, and the command runs only for an explicitly requested
+change. Cancellation, authorization failure, timeout, and command failure are
+reported to the GUI. No reboot is initiated.
 
 The user JSON records desired connectors and which exact arguments topCEC
 successfully added. A disabling request removes only an argument still marked
-topCEC-owned. Manually configured arguments are never removed, and a topCEC
-config missing the host RPM helper reports the feature as unavailable. A user
-installation from source can continue without this feature unless a trusted
-system helper is separately installed through packaging.
+topCEC-owned. Manually configured arguments are never removed. The same host
+implementation is used by source and RPM installations and by the Flatpak GUI
+through D-Bus. No additional helper or custom Polkit policy is required;
+obsolete files from an earlier topCEC package may remain temporarily and are
+not consulted. Upgrading the RPM removes its formerly packaged helper and
+policy.
 
-Configuration is idempotent and verified after mutation. It is not applied
+Configuration is idempotent and verified after every mutation. It is not applied
 during normal monitoring or at every application start, and topCEC does not
 reboot automatically. A forced connector can keep a physically disconnected
 display logically visible, which is GPU-driver and hardware dependent. Future

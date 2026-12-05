@@ -901,6 +901,9 @@ Kirigami.ApplicationWindow {
 
     function keepDisplayDesired(item) {
         let connector = item.connector || ""
+        let status = topcec.keepDisplayState(item.path || connector)
+        if (status.pending_known === true)
+            return status.pending
         let saved = topcec.setting("keep_display_connected") || []
         return connector.length > 0 && saved.includes(connector)
     }
@@ -913,8 +916,9 @@ Kirigami.ApplicationWindow {
             "disabled-restart-required": "Disabled — restart required",
             "unsupported": "Unsupported or unavailable",
             "unavailable": "Unsupported or unavailable",
-            "conflict": "Configuration conflict or error",
-            "error": "Configuration conflict or error"
+            "conflict": "Configuration conflict",
+            "error": "Status unavailable",
+            "unknown": "Status unavailable"
         }
         let label = labels[state.state] || "Unavailable"
         let reason = state.message || ""
