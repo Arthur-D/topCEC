@@ -114,6 +114,14 @@ Correct the settings or use **Retry saving** after resolving the error.
 Diagnostics also keeps a recent host event log, including status changes,
 settings, and monitoring recovery events.
 
+On rpm-ostree hosts where the host RPM's Polkit helper is installed, **Display**
+can keep each detected DRM connector logically available while the physical
+display is off or briefly disconnected. The GUI distinguishes active, pending
+restart, unavailable and conflicting configurations. Enabling may require
+administrator authentication; topCEC never reboots automatically. A
+physically disconnected display can remain available to applications, and GPU
+driver or hardware compatibility may vary.
+
 ## Configure without the GUI
 
 The host reads `${XDG_CONFIG_HOME:-$HOME/.config}/topcec/config.json`; `start.py`

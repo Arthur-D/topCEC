@@ -138,6 +138,24 @@ class ConfigurationChecks(unittest.TestCase):
             'schema_version': SCHEMA_VERSION, 'mouse_outputs': ['DP-1', 'TV']})),
             ['DP-1', 'TV'])
 
+    def test_keep_display_connector_lists_are_validated_and_independent(self):
+        config = validate_config({
+            'schema_version': SCHEMA_VERSION,
+            'keep_display_connected': ['HDMI-A-1', 'DP-2'],
+            'keep_display_connected_managed': ['HDMI-A-1'],
+        })
+        self.assertEqual(config['keep_display_connected'],
+                         ['HDMI-A-1', 'DP-2'])
+        self.assertEqual(config['keep_display_connected_managed'],
+                         ['HDMI-A-1'])
+        for invalid in (
+                {'keep_display_connected': ['HDMI-A-1', 'HDMI-A-1']},
+                {'keep_display_connected': ['HDMI-A-1;rm']},
+                {'keep_display_connected_managed': ['DP-1']},
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                validate_config({'schema_version': SCHEMA_VERSION, **invalid})
+
     def test_cli_values_override_config_only_when_explicit(self):
         config = validate_config({
             'schema_version': SCHEMA_VERSION,

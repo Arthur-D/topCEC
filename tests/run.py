@@ -55,6 +55,10 @@ elif mode == 'equipment':
     path = ROOT / 'tests/test_equipment.py'
     sys.argv = [str(path)]
     runpy.run_path(str(path), run_name='__main__')
+elif mode == 'display-connection':
+    path = ROOT / 'tests/test_display_connection.py'
+    sys.argv = [str(path)]
+    runpy.run_path(str(path), run_name='__main__')
 elif mode == 'live-settings':
     path = ROOT / 'tests/test_live_settings.py'
     sys.argv = [str(path)]

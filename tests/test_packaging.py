@@ -165,7 +165,8 @@ class UserPackagingChecks(unittest.TestCase):
             self.assertEqual(systemctl_log.read_text(), '--user daemon-reload\n')
 
             for name in ('monitor.py', 'start.py', 'topcec_gui.py',
-                         'activity.js', 'firefox.js', 'topcec.qml', 'equipment.py'):
+                         'activity.js', 'firefox.js', 'topcec.qml', 'equipment.py',
+                         'display_connection.py'):
                 self.assertTrue((app_dir / 'cec-tv' / name).is_file())
             self.assertTrue(os.access(app_dir / 'cec-tv/start.py', os.X_OK))
             self.assertIn('%h/.local/share/topcec/cec-tv/start.py',
@@ -207,7 +208,12 @@ class UserPackagingChecks(unittest.TestCase):
         self.assertIn('%{_userunitdir}/topcec.service', spec)
         self.assertIn('%{_topcec_appdir}/cec-tv/monitor.py', spec)
         self.assertIn('%{_topcec_appdir}/cec-tv/equipment.py', spec)
+        self.assertIn('%{_topcec_appdir}/cec-tv/display_connection.py', spec)
+        self.assertIn('%{_libexecdir}/topcec/topcec-kargs-helper', spec)
+        self.assertIn('net.local.topcec.kargs.policy', spec)
         self.assertIn('equipment.py', builder)
+        self.assertIn('display_connection.py', builder)
+        self.assertIn('topcec-kargs-helper.py', builder)
         self.assertIn('%files gui', spec)
         self.assertIn('%{_datadir}/icons/hicolor/scalable/apps/net.local.topcec.svg', spec)
         self.assertIn('%{_datadir}/applications/net.local.topcec.desktop', spec)

@@ -6,6 +6,7 @@ import re
 import struct
 import subprocess
 
+from display_connection import identify_connector
 
 def _entries(directory):
     try:
@@ -48,10 +49,15 @@ def discover_equipment():
             match = re.match(r'\s*Output:\s+\d+\s+([^\s]+)', block)
             if match and not re.search(r'\bdisconnected\b', block):
                 name = match.group(1)
-                result['outputs'].append({
+                display = {
                     'path': name,
                     'label': name + (' (disabled)' if re.search(r'\bdisabled\b', block) else ''),
-                })
+                }
+                try:
+                    display['connector'] = identify_connector(name)
+                except (OSError, RuntimeError, ValueError) as error:
+                    display['connector_error'] = str(error)
+                result['outputs'].append(display)
     except (OSError, subprocess.TimeoutExpired) as error:
         result['errors'].append('Display discovery: ' + str(error))
 

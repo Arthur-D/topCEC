@@ -21,6 +21,7 @@ Requires:       /usr/bin/kreadconfig6
 Requires:       /usr/bin/cec-client
 Requires:       /usr/bin/gdbus
 Requires:       /usr/bin/kscreen-doctor
+Requires:       polkit
 BuildRequires:  python3
 
 %description
@@ -54,6 +55,7 @@ install -m 0644 cec-tv/activity.js \
     cec-tv/cec-power-command.py \
     cec-tv/cec_power_state.py \
     cec-tv/configuration.py \
+    cec-tv/display_connection.py \
     cec-tv/equipment.py \
     cec-tv/firefox_media.py \
     cec-tv/chromium_media.py \
@@ -90,6 +92,10 @@ install -m 0755 cec-tv/cec-kde-settings.py \
     %{buildroot}%{_topcec_appdir}/cec-tv/cec-kde-settings.py
 install -m 0755 cec-tv/cec-power-command.py \
     %{buildroot}%{_topcec_appdir}/cec-tv/cec-power-command.py
+install -D -m 0755 cec-tv/topcec-kargs-helper.py \
+    %{buildroot}%{_libexecdir}/topcec/topcec-kargs-helper
+install -D -m 0644 packaging/net.local.topcec.kargs.policy \
+    %{buildroot}%{_datadir}/polkit-1/actions/net.local.topcec.kargs.policy
 install -m 0755 cec-tv/monitor.py \
     %{buildroot}%{_topcec_appdir}/cec-tv/monitor.py
 install -m 0755 cec-tv/start.py \
@@ -118,6 +124,7 @@ install -D -m 0644 cec-tv/net.local.topcec.svg \
 %{_topcec_appdir}/cec-tv/cec-power-command.py
 %{_topcec_appdir}/cec-tv/cec_power_state.py
 %{_topcec_appdir}/cec-tv/configuration.py
+%{_topcec_appdir}/cec-tv/display_connection.py
 %{_topcec_appdir}/cec-tv/equipment.py
 %{_topcec_appdir}/cec-tv/firefox_media.py
 %{_topcec_appdir}/cec-tv/chromium_media.py
@@ -130,6 +137,8 @@ install -D -m 0644 cec-tv/net.local.topcec.svg \
 %{_topcec_appdir}/cec-tv/providers.py
 %{_topcec_appdir}/cec-tv/start.py
 %{_userunitdir}/topcec.service
+%{_libexecdir}/topcec/topcec-kargs-helper
+%{_datadir}/polkit-1/actions/net.local.topcec.kargs.policy
 %{_prefix}/lib/mozilla/native-messaging-hosts/net.local.topcec.media.json
 %dir %{_datadir}/topcec
 %{_datadir}/topcec/firefox-extension/manifest.json

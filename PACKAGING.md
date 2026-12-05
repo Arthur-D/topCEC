@@ -53,6 +53,50 @@ at the newer version. Run on the desktop host, or in Toolbx with `host-spawn`.
 For a tagged source archive, reinstall from the new archive instead of using
 the Git updater.
 
+## Persistent display connector setting
+
+The optional **Keep display connected when powered off** setting is a
+per-connector boot configuration feature. It is independent of CEC and does
+not alter EDID. `equipment.py` matches the KScreen output name to exactly one
+connector under `/sys/class/drm`; missing or ambiguous mappings cannot be
+configured. The output's valid DRM connector name is then managed as a
+`video=<connector>:e` kernel argument.
+
+`display_connection.py` separates connector and argument validation from the
+boot-configuration backend. The initial backend supports an ostree-booted host
+with `rpm-ostree`, detected from actual runtime capabilities rather than only a
+distribution name. `/proc/cmdline` represents the active boot and
+`rpm-ostree kargs` represents the pending configuration, so the GUI can report
+**active**, **restart required**, and conflict states independently. Existing
+matching arguments are recognized. Conflicting or duplicate
+connector-specific entries are left unchanged, and unrelated arguments are
+never replaced.
+
+The host monitor exposes status and mutation requests over its session D-Bus
+interface. The Flatpak GUI therefore needs no host-filesystem, process-spawn,
+or privileged Flatpak permissions. Mutations run in the host installation, not
+in the Flatpak sandbox. The session service remains unprivileged and invokes
+`pkexec /usr/libexec/topcec/topcec-kargs-helper append|delete CONNECTOR`
+only when a verified change is necessary. The RPM installs the helper and its
+single-command Polkit action. The helper revalidates the fixed operation and
+DRM connector, uses no shell, and invokes only absolute-path rpm-ostree kargs
+operations. Authentication cancellation or command failure is returned to the
+GUI.
+
+The user JSON records desired connectors and which exact arguments topCEC
+successfully added. A disabling request removes only an argument still marked
+topCEC-owned. Manually configured arguments are never removed, and a topCEC
+config missing the host RPM helper reports the feature as unavailable. A user
+installation from source can continue without this feature unless a trusted
+system helper is separately installed through packaging.
+
+Configuration is idempotent and verified after mutation. It is not applied
+during normal monitoring or at every application start, and topCEC does not
+reboot automatically. A forced connector can keep a physically disconnected
+display logically visible, which is GPU-driver and hardware dependent. Future
+boot mechanisms should implement the backend interface rather than bypass the
+connector validation and ownership checks.
+
 ## Browser media
 
 Enable **Block standby while playing audio** separately for each browser in
@@ -165,7 +209,7 @@ evdev. Chromium integration tests need dbus-python, PyGObject, `gdbus` and
 
 ```sh
 for suite in self-test cec-power cec-power-state activity-policy providers \
-  firefox-media chromium-media standby-apps configuration equipment gui \
+  firefox-media chromium-media standby-apps configuration equipment display-connection gui \
   live-settings license packaging test_cec_live.py test_kde_settings.py \
   check_fixed.py check_cec.py; do
   python3 -B tests/run.py "$suite" || exit 1
