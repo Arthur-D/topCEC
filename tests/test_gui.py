@@ -88,7 +88,8 @@ class GuiChecks(unittest.TestCase):
             method, callback, arguments = requests.pop()
             self.assertEqual(method, 'SetKeepDisplayConnected')
             self.assertEqual(json.loads(arguments[0]), {
-                'display': 'HDMI-A-2', 'enabled': True})
+                'display': 'HDMI-A-2', 'enabled': True,
+                'remove_external': False})
             callback(topcec_gui.QDBusMessage.createError(
                 'net.local.CecActivity.Error',
                 'Administrator authentication was cancelled.'))
@@ -107,8 +108,37 @@ class GuiChecks(unittest.TestCase):
             'message': 'Enabled and active (configured outside topCEC).',
         }])
         app.processEvents()
+        QTest.qWait(50)
+        row = QQmlExpression(
+            engine.rootContext(), window,
+            'keepDisplayList.itemAt(0)').evaluate()[0]
+        toggle = row.findChild(QObject, 'keepDisplay:HDMI-A-2')
+        status = row.findChild(QObject, 'keepDisplayStatus:HDMI-A-2')
         self.assertTrue(toggle.property('checked'))
         self.assertIn('outside topCEC', status.property('text'))
+        requests = []
+        interface = Mock(isValid=Mock(return_value=True))
+        with patch.object(backend, '_service_interface', return_value=interface), \
+                patch.object(backend, '_async_call',
+                             side_effect=lambda _, method, callback, *args:
+                             requests.append((method, callback, args))):
+            self.assertTrue(toggle.property('enabled'))
+            QMetaObject.invokeMethod(toggle, 'click')
+            self.assertTrue(toggle.property('checked'))
+            self.assertEqual(requests, [])
+            dialog = window.findChild(QObject, 'externalDisplayRemovalDialog')
+            self.assertIsNotNone(dialog)
+            QTest.qWait(50)
+            self.assertEqual(dialog.property('displayPath'), 'HDMI-A-2')
+            self.assertTrue(dialog.property('visible'))
+            self.assertTrue(QMetaObject.invokeMethod(dialog, 'accept'))
+            self.assertEqual(len(requests), 1)
+            method, _callback, arguments = requests[0]
+            self.assertEqual(method, 'SetKeepDisplayConnected')
+            self.assertEqual(json.loads(arguments[0]), {
+                'display': 'HDMI-A-2', 'enabled': False,
+                'remove_external': True})
+            self.assertTrue(backend.keepDisplayBusy)
         backend._set_keep_display_states([{
             'output': 'HDMI-A-2', 'connector': 'HDMI-A-2',
             'state': 'disabled', 'active': False, 'pending': False,
@@ -120,9 +150,24 @@ class GuiChecks(unittest.TestCase):
             'message': 'Disabled.',
         }])
         app.processEvents()
+        row = QQmlExpression(
+            engine.rootContext(), window,
+            'keepDisplayList.itemAt(0)').evaluate()[0]
+        toggle = row.findChild(QObject, 'keepDisplay:HDMI-A-2')
+        status = row.findChild(QObject, 'keepDisplayStatus:HDMI-A-2')
         self.assertFalse(toggle.property('enabled'))
         self.assertIn('Read-only · Disabled', status.property('text'))
         self.assertIn('pkexec', status.property('text'))
+        backend._set_equipment({
+            'outputs': [], 'adapters': [], 'inputs': [], 'errors': [],
+        }, '')
+        app.processEvents()
+        self.assertEqual(repeater.property('count'), 1)
+        untracked_row = QQmlExpression(
+            engine.rootContext(), window,
+            'keepDisplayList.itemAt(0)').evaluate()[0]
+        self.assertIsNotNone(
+            untracked_row.findChild(QObject, 'keepDisplay:HDMI-A-2'))
         engine.deleteLater()
 
     def test_settings_are_saved_automatically_after_changes(self):

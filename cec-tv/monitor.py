@@ -30,6 +30,7 @@ from configuration import (
 )
 from display_connection import (
     DisplayConnectionError, KernelArgumentManager, identify_connector, validate_connector,
+    video_arguments,
 )
 from firefox_media import (PIP_CAPTION, FirefoxPiPScan, FirefoxWebExtensionProvider,
                            is_firefox_executable, scan_firefox_pip)
@@ -1210,6 +1211,19 @@ def run(args, *, activity_provider_factory=None, media_provider=None,
                 snapshot = keep_display_manager.status_snapshot()
             except DisplayConnectionError as error:
                 snapshot = error
+        if snapshot is not None and not isinstance(snapshot, DisplayConnectionError):
+            for arguments in (snapshot.active, snapshot.pending):
+                if arguments is None:
+                    continue
+                for entry in video_arguments(arguments):
+                    connector = entry['connector']
+                    if not any(item['connector'] == connector for item in displays):
+                        displays.append({
+                            'output': connector,
+                            'label': connector + ' (not detected)',
+                            'connector': connector,
+                            'connector_error': '',
+                        })
         desired = set(runtime_config['keep_display_connected'])
         managed = set(runtime_config['keep_display_connected_managed'])
         states = []
@@ -1241,12 +1255,19 @@ def run(args, *, activity_provider_factory=None, media_provider=None,
         return states
 
     def set_keep_display_connected(payload):
-        if not isinstance(payload, dict) or set(payload) != {'display', 'enabled'}:
+        if (not isinstance(payload, dict)
+                or not {'display', 'enabled'} <= set(payload)
+                or not set(payload) <= {'display', 'enabled', 'remove_external'}):
             raise ValueError('Invalid display connection request')
         display = payload['display']
         enabled = payload['enabled']
-        if not isinstance(display, str) or not display.strip() or type(enabled) is not bool:
+        remove_external = payload.get('remove_external', False)
+        if (not isinstance(display, str) or not display.strip()
+                or type(enabled) is not bool or type(remove_external) is not bool):
             raise ValueError('Invalid display connection request')
+        if enabled and remove_external:
+            raise ValueError(
+                'External removal confirmation is only valid when disabling')
         output = next((
             item for item in equipment_snapshot.get('outputs', [])
             if isinstance(item, dict)
@@ -1259,7 +1280,8 @@ def run(args, *, activity_provider_factory=None, media_provider=None,
         else:
             connector = identify_connector(display)
         was_managed = connector in runtime_config['keep_display_connected_managed']
-        change = keep_display_manager.change(connector, enabled, was_managed)
+        change = keep_display_manager.change(
+            connector, enabled, was_managed, remove_external)
         desired = set(runtime_config['keep_display_connected'])
         owned = set(runtime_config['keep_display_connected_managed'])
         if enabled:

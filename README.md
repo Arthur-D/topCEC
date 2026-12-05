@@ -119,8 +119,9 @@ connector logically available while the physical display is off or briefly
 disconnected. Status is readable without administrator privileges. Changes use
 the standard system Polkit dialog through the host service; topCEC does not ask
 for or handle your password and never reboots automatically. Manually configured
-arguments are shown as enabled but remain owned outside topCEC. GPU driver or
-hardware compatibility may vary.
+arguments are shown as enabled but remain owned outside topCEC. Disabling one
+requires explicit confirmation in the GUI, followed by normal Polkit
+authentication. GPU driver or hardware compatibility may vary.
 
 ## Configure without the GUI
 

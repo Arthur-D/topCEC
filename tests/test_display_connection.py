@@ -133,6 +133,24 @@ class DisplayConnectionChecks(unittest.TestCase):
         with self.assertRaisesRegex(DisplayConnectionConflict, 'outside topCEC'):
             manager.change('HDMI-A-2', False, False)
 
+    def test_external_argument_requires_explicit_removal_confirmation(self):
+        argument = display_argument('HDMI-A-2')
+        unrelated = 'quiet'
+        backend = FakeBackend([argument, unrelated], [argument, unrelated])
+        manager = KernelArgumentManager(backend)
+        state = manager.inspect('HDMI-A-2', False, False)
+        self.assertTrue(state['external'])
+        self.assertTrue(state['mutable'])
+        with self.assertRaisesRegex(
+                DisplayConnectionConflict, 'Explicit confirmation'):
+            manager.change('HDMI-A-2', False, False)
+        self.assertEqual(backend.operations, [])
+        self.assertEqual(
+            manager.change('HDMI-A-2', False, False, True),
+            {'operation': 'delete', 'managed': False})
+        self.assertEqual(backend.operations, [('delete', 'HDMI-A-2')])
+        self.assertEqual(backend.pending, [unrelated])
+
     def test_disable_removes_only_topcec_owned_argument(self):
         argument = display_argument('HDMI-A-2')
         backend = FakeBackend([argument], [argument])
@@ -155,6 +173,12 @@ class DisplayConnectionChecks(unittest.TestCase):
         self.assertEqual(duplicate.operations, [])
         self.assertEqual(KernelArgumentManager(duplicate).inspect(
             'HDMI-A-2', True, True)['state'], 'conflict')
+        combined = FakeBackend(pending=[
+            'quiet', 'video=HDMI-A-2:e,DP-1:e'])
+        with self.assertRaisesRegex(DisplayConnectionConflict, 'conflicts'):
+            KernelArgumentManager(combined).change(
+                'HDMI-A-2', False, False, True)
+        self.assertEqual(combined.operations, [])
 
     def test_unsupported_hosts_and_authentication_failures_are_explicit(self):
         unsupported = FakeBackend(supported=False)

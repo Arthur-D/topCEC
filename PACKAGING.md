@@ -93,13 +93,15 @@ change. Cancellation, authorization failure, timeout, and command failure are
 reported to the GUI. No reboot is initiated.
 
 The user JSON records desired connectors and which exact arguments topCEC
-successfully added. A disabling request removes only an argument still marked
-topCEC-owned. Manually configured arguments are never removed. The same host
-implementation is used by source and RPM installations and by the Flatpak GUI
-through D-Bus. No additional helper or custom Polkit policy is required;
-obsolete files from an earlier topCEC package may remain temporarily and are
-not consulted. Upgrading the RPM removes its formerly packaged helper and
-policy.
+successfully added. Normal configuration changes remove only arguments marked
+topCEC-owned. A manually configured exact `video=<connector>:e` argument can
+be removed only after an explicit disabling request that confirms external
+removal, and that request still requires Polkit authentication. Conflicting
+or duplicate entries remain protected. The same host implementation is used by
+source and RPM installations and by the Flatpak GUI through D-Bus. No
+additional helper or custom Polkit policy is required; obsolete files from an
+earlier topCEC package may remain temporarily and are not consulted. Upgrading
+the RPM removes its formerly packaged helper and policy.
 
 Configuration is idempotent and verified after every mutation. It is not applied
 during normal monitoring or at every application start, and topCEC does not

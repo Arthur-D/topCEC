@@ -73,6 +73,36 @@ Kirigami.ApplicationWindow {
         onTriggered: root.applySettings()
     }
 
+    Controls.Dialog {
+        id: externalDisplayRemovalDialog
+        objectName: "externalDisplayRemovalDialog"
+        property string displayPath: ""
+        property string displayLabel: ""
+        title: "Remove externally configured display argument?"
+        modal: true
+        standardButtons: Controls.Dialog.Cancel | Controls.Dialog.Ok
+        parent: root.overlay
+        anchors.centerIn: parent
+        width: Math.min(parent.width - Kirigami.Units.largeSpacing * 2,
+                        Kirigami.Units.gridUnit * 32)
+        height: Kirigami.Units.gridUnit * 11
+        contentItem: Controls.Label {
+            wrapMode: Text.Wrap
+            text: "The persistent argument for “"
+                + externalDisplayRemovalDialog.displayLabel
+                + "” was configured outside topCEC. Remove its exact "
+                + "video=<connector>:e argument for the next boot? "
+                + "You will be asked to authenticate with Polkit."
+        }
+        onAccepted: topcec.setKeepDisplayConnected(displayPath, false, true)
+
+        function confirm(path, label) {
+            displayPath = path
+            displayLabel = label
+            open()
+        }
+    }
+
     globalDrawer: Kirigami.GlobalDrawer {
         id: navigationDrawer
         objectName: "navigationDrawer"
@@ -886,6 +916,16 @@ Kirigami.ApplicationWindow {
 
     function keepDisplayChoices() {
         let choices = topcec.detectedOutputs.slice()
+        for (let state of topcec.keepDisplayStates) {
+            if (!choices.some(item =>
+                    item.connector === state.connector || item.path === state.output)) {
+                choices.push({
+                    path: state.output,
+                    label: state.label || state.connector + " (not detected)",
+                    connector: state.connector
+                })
+            }
+        }
         for (let connector of (topcec.setting("keep_display_connected") || [])) {
             if (!choices.some(item =>
                     item.connector === connector || item.path === connector)) {
@@ -1528,8 +1568,16 @@ Kirigami.ApplicationWindow {
                                                     && keepDisplayRow.displayState.mutable
                                                 onToggled: {
                                                     if (checked !== root.keepDisplayDesired(modelData)) {
-                                                        topcec.setKeepDisplayConnected(
-                                                            modelData.path, checked)
+                                                        if (!checked
+                                                                && keepDisplayRow.displayState.external
+                                                                === true) {
+                                                            checked = true
+                                                            externalDisplayRemovalDialog.confirm(
+                                                                modelData.path, modelData.label)
+                                                        } else {
+                                                            topcec.setKeepDisplayConnected(
+                                                                modelData.path, checked, false)
+                                                        }
                                                     }
                                                 }
                                                 Connections {
