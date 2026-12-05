@@ -53,6 +53,66 @@ def log(message):
     print(time.strftime('[%H:%M:%S]'), message, flush=True)
 
 
+class PointerSuppressionLog:
+    SUMMARY_INTERVAL = 60.0
+    MAX_ENTRIES = 16
+    OVERFLOW_KEY = ('overflow',)
+
+    def __init__(self, emit, clock=None, max_entries=None):
+        self.emit = emit
+        self.clock = clock or time.monotonic
+        self.max_entries = max_entries or self.MAX_ENTRIES
+        self.entries = {}
+
+    def clear(self):
+        self.entries.clear()
+
+    @staticmethod
+    def _summary(detail, count):
+        return (
+            f"KWin pointer suppression summary: {count} additional reports suppressed "
+            f"in the last 60 seconds; {detail}")
+
+    def suppress(self, report_kind, destination, reason, identity, source, message,
+                 group_reason=None):
+        now = self.clock()
+        key = (report_kind, destination, group_reason or reason, identity)
+        for stale_key, entry in list(self.entries.items()):
+            if (stale_key != key
+                    and now - entry['last_seen'] >= self.SUMMARY_INTERVAL):
+                del self.entries[stale_key]
+        entry = self.entries.get(key)
+
+        if (entry is None
+                and (self.OVERFLOW_KEY in self.entries
+                     or len(self.entries) >= self.max_entries - 1)):
+            key = self.OVERFLOW_KEY
+            entry = self.entries.get(key)
+
+        detail = (
+            f"report {report_kind}; output {destination}; {reason}; {source}"
+        )
+        if entry is None:
+            self.entries[key] = {
+                'last_summary': now,
+                'last_seen': now,
+                'count': 0,
+                'detail': detail,
+            }
+            self.emit(message)
+            return
+
+        entry['last_seen'] = now
+        entry['count'] += 1
+        entry['detail'] = (
+            'mixed conditions; latest: ' + detail
+            if key == self.OVERFLOW_KEY else detail)
+        if now - entry['last_summary'] >= self.SUMMARY_INTERVAL:
+            self.emit(self._summary(entry['detail'], entry['count']))
+            entry['last_summary'] = now
+            entry['count'] = 0
+
+
 def browser_setup(request):
     if not isinstance(request, dict) or set(request) != {
             'browser', 'flatpak', 'extension_id', 'grant_access'}:
@@ -1076,6 +1136,10 @@ def run(args, *, activity_provider_factory=None, media_provider=None,
     selector = selectors.DefaultSelector()
     devices = {}
     pointer_sources = PointerSourceTracker(InputDevice, ecodes)
+    pointer_suppression_log = PointerSuppressionLog(log)
+    debug_pointer_suppressions = getattr(
+        args, 'debug_pointer_suppressions', False)
+    configured_pointer_identities = None
     focus = None
     worker = None
     worker_labels = None
@@ -1214,26 +1278,52 @@ def run(args, *, activity_provider_factory=None, media_provider=None,
             log(message)
 
     def configure_pointer_sources():
-        pointer_sources.configure(
+        nonlocal configured_pointer_identities
+        identities = frozenset(
             state['identity'] for state in devices.values()
             if state.get('pointer', False))
+        pointer_sources.configure(identities)
+        if identities != configured_pointer_identities:
+            pointer_suppression_log.clear()
+            configured_pointer_identities = identities
 
-    def kwin_pointer_eligible(report_kind, report):
+    def kwin_pointer_eligible(report_kind, report, destination):
+        debug_suppression = (
+            debug_pointer_suppressions and report_kind == 'pointer crossing')
+
+        def suppress(reason, source, identity=None, group_reason=None, stable_source=None):
+            if debug_suppression:
+                pointer_suppression_log.suppress(
+                    report_kind, destination, reason, identity, stable_source or source,
+                    f'Wakeup suppressed: KWin {report_kind} {report}; '
+                    f'{reason}; {source}',
+                    group_reason=group_reason)
+
         if not pointer_sources.selected_identities:
             reason = 'no mouse devices selected'
             source = 'pointer source: not evaluated'
-            log(f'Wakeup suppressed: KWin {report_kind} {report}; {reason}; {source}')
+            suppress(reason, source)
             return False, reason, source
         attribution = pointer_sources.attribute()
         source = 'pointer source: ' + pointer_sources.describe(attribution)
         if attribution['status'] != 'identified':
             reason = ('pointer source ambiguous' if attribution['status'] == 'ambiguous'
                       else 'pointer source unknown')
-            log(f'Wakeup suppressed: KWin {report_kind} {report}; {reason}; {source}')
+            identity = (
+                tuple(sorted(str(value) for value in attribution.get('identities', ())))
+                if attribution['status'] == 'ambiguous' else None)
+            suppress(reason, source, identity)
             return False, reason, source
         if not attribution['enabled']:
             reason = 'originating input device excluded (' + attribution['name'] + ')'
-            log(f'Wakeup suppressed: KWin {report_kind} {report}; {reason}; {source}')
+            stable_source = (
+                f"pointer source: {attribution['name']} at {attribution['path']!r} "
+                f"(resolved {attribution['identity']!r}, "
+                f"{attribution['confidence']} confidence)")
+            suppress(
+                reason, source, attribution['identity'],
+                group_reason='originating input device excluded',
+                stable_source=stable_source)
             return False, reason, source
         return True, 'permitted by selected input device', source
 
@@ -1543,14 +1633,14 @@ def run(args, *, activity_provider_factory=None, media_provider=None,
                     source = (f'KWin activity.js reportCursor() on {output!r} '
                               f'via Report({message!r})')
                     permitted, reason, pointer_source = kwin_pointer_eligible(
-                        'pointer crossing', message[len('Mouse-crossing: '):])
+                        'pointer crossing', message[len('Mouse-crossing: '):], output)
                     if permitted:
                         activity(source + '; ' + pointer_source + '; ' + reason)
             elif message.startswith('Mouse-activity: '):
                 output = message[len('Mouse-activity: '):].strip()
                 if output in mouse_outputs(runtime_config) and output not in ('unknown', 'ingen', ''):
                     permitted, reason, pointer_source = kwin_pointer_eligible(
-                        'pointer activity on', output)
+                        'pointer activity on', output, output)
                     if permitted:
                         activity(f'KWin cursor activity on {output!r}; '
                                  f'{pointer_source}; {reason}', allow_wake=False)
@@ -1558,7 +1648,7 @@ def run(args, *, activity_provider_factory=None, media_provider=None,
                   and TARGET in mouse_outputs(runtime_config)):
                 # Older bridges identify only the original default TV output.
                 permitted, reason, pointer_source = kwin_pointer_eligible(
-                    'legacy pointer activity on', TARGET)
+                    'legacy pointer activity on', TARGET, TARGET)
                 if permitted:
                     activity(f'KWin cursor activity on {TARGET!r}; '
                              f'{pointer_source}; {reason}', allow_wake=False)
@@ -3176,6 +3266,9 @@ def main():
                         help='Exact Firefox AT-SPI button label (default: Mute tab)')
     parser.add_argument('--require-snapshot', action=argparse.BooleanOptionalAction, default=None,
                         help='Block standby without fresh Firefox live-bridge reports')
+    parser.add_argument(
+        '--debug-pointer-suppressions', action='store_true',
+        help='Log rate-limited rejected KWin display-crossing details')
     parser.add_argument('--self-test', action='store_true')
     parser.add_argument('--atspi-scan', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--atspi-pip-scan', nargs='+', type=int, help=argparse.SUPPRESS)

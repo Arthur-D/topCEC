@@ -29,6 +29,9 @@ def qdbus(*args, required=True):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', help='JSON monitor configuration file')
+    parser.add_argument(
+        '--debug-pointer-suppressions', action='store_true',
+        help='Log rate-limited rejected KWin display-crossing details')
     args = parser.parse_args()
     config_path = Path(args.config).expanduser() if args.config else default_config_path()
     if args.config or config_path.exists():
@@ -50,6 +53,8 @@ def main():
             raise RuntimeError('KWin could not load ' + name + ': ' + ident)
     qdbus('org.kde.KWin', '/Scripting', 'org.kde.kwin.Scripting.start')
     command = ['/usr/bin/python3', str(BASE / 'monitor.py'), '--require-snapshot']
+    if args.debug_pointer_suppressions:
+        command.append('--debug-pointer-suppressions')
     if config_path:
         command += ['--config', str(config_path)]
     os.execv('/usr/bin/python3', command)

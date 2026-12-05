@@ -281,6 +281,7 @@ class ConfigurationChecks(unittest.TestCase):
                         args = run.call_args.args[0]
                         self.assertIs(args.cec, bool(enabled))
                         self.assertTrue(args.require_snapshot)
+                        self.assertFalse(args.debug_pointer_suppressions)
                         self.assertEqual(args.config, str(path) if enabled is not None else None)
                     with patch('sys.argv', ['start.py']), \
                             patch.object(start, 'default_config_path', return_value=path), \
@@ -288,6 +289,24 @@ class ConfigurationChecks(unittest.TestCase):
                             patch.object(start.os, 'execv', side_effect=enter_monitor) as execv:
                         start.main()
                     execv.assert_called_once()
+
+    def test_service_launcher_forwards_pointer_suppression_debug_mode(self):
+        def qdbus(*args, **kwargs):
+            if args[0] == 'org.freedesktop.DBus':
+                return 'false'
+            if any('loadScript' in arg for arg in args):
+                return '1'
+            return ''
+
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(start, 'default_config_path',
+                             return_value=Path(directory) / 'missing-config.json'), \
+                patch('sys.argv', ['start.py', '--debug-pointer-suppressions']), \
+                patch.object(start, 'qdbus', side_effect=qdbus), \
+                patch.object(start.os, 'execv') as execv:
+            start.main()
+        self.assertIn(
+            '--debug-pointer-suppressions', execv.call_args.args[1])
 
     def test_launcher_uses_qt6_qdbus(self):
         with patch.object(start.os, 'access', side_effect=lambda path, _: path in (
