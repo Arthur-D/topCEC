@@ -236,7 +236,8 @@ class KernelArgumentManager:
             return {
                 'connector': connector, 'desired': desired, 'managed': managed,
                 'state': 'unsupported', 'active': False, 'pending': False,
-                'mutable': False, 'message': capability.message,
+                'mutable': False, 'capability_message': capability.message,
+                'message': capability.message,
             }
         try:
             active, pending = snapshot or self.snapshot()
@@ -244,7 +245,8 @@ class KernelArgumentManager:
             return {
                 'connector': connector, 'desired': desired, 'managed': managed,
                 'state': 'error', 'active': False, 'pending': False,
-                'mutable': capability.mutable, 'message': str(error),
+                'mutable': capability.mutable,
+                'capability_message': capability.message, 'message': str(error),
             }
         active_entries, active_enabled, active_conflicts = self._counts(
             active, connector)
@@ -291,7 +293,8 @@ class KernelArgumentManager:
             'state': state,
             'active': len(active_enabled) == 1 and not active_conflicts,
             'pending': len(pending_enabled) == 1 and not pending_conflicts,
-            'mutable': capability.mutable, 'message': message,
+            'mutable': capability.mutable,
+            'capability_message': capability.message, 'message': message,
         }
 
     def change(self, connector, desired, managed):
