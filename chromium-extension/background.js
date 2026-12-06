@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 const HOST = "net.local.topcec.media";
-const NON_VIDEO_BROWSER_PAGES = /^chrome:\/\/(?:extensions|newtab|new-tab-page|settings)(?:[/?#]|$)/;
+const NON_VIDEO_BROWSER_PAGES =
+    /^chrome:\/\/(?:extensions|newtab|new-tab-page|settings)(?:[/?#]|$)/;
 let port = null;
 let retry = null;
 let snapshotSequence = 0;

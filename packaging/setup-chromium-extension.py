@@ -9,6 +9,8 @@ import re
 import shutil
 import subprocess
 
+from chromium_extension_manifest import extension_files
+
 BROWSERS = {
     'chromium': ('org.chromium.Chromium', 'chromium'),
     'chrome': ('com.google.Chrome', 'google-chrome'),
@@ -44,8 +46,10 @@ def main():
         config = Path(os.environ.get('XDG_CONFIG_HOME', home / '.config'))
     extension = data / 'extension'
     extension.mkdir(parents=True, exist_ok=True)
-    for name in ('manifest.json', 'background.js', 'video.js'):
-        shutil.copyfile(source / 'chromium-extension' / name, extension / name)
+    for name in extension_files(source / 'chromium-extension' / 'manifest.json'):
+        target = extension / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source / 'chromium-extension' / name, target)
     host = data / 'chromium-native-host.py'
     shutil.copyfile(source / 'cec-tv' / 'chromium-native-host.py', host)
     host.chmod(0o755)

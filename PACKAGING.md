@@ -123,8 +123,8 @@ AT-SPI fallback detects audio only.
 
 The extensions require access to sites and their frames to inspect video
 elements. Browser-restricted pages and inaccessible frames cannot be inspected;
-non-HTML players may not be detected. Chromium-based extensions also need the
-video element to be outside a closed shadow root.
+non-HTML players may not be detected. Reload existing tabs after updating so
+the Chromium extension can observe closed shadow roots created by the player.
 When video status or display matching is unknown, the Standby page shows the
 fail-safe reason instead of reporting that no apps are blocking standby.
 The extensions send active tab titles and per-tab audio and video flags locally

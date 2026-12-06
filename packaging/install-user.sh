@@ -27,10 +27,18 @@ for file in \
     install -m "$mode" "$SOURCE_DIR/cec-tv/$file" "$APP_DIR/cec-tv/$file"
 done
 install -d "$APP_DIR/chromium-extension" "$APP_DIR/packaging"
-install -m 0644 "$SOURCE_DIR/chromium-extension/manifest.json" \
-    "$SOURCE_DIR/chromium-extension/background.js" \
-    "$SOURCE_DIR/chromium-extension/video.js" "$APP_DIR/chromium-extension/"
-install -m 0755 "$SOURCE_DIR/packaging/setup-chromium-extension.py" "$APP_DIR/packaging/"
+CHROMIUM_EXTENSION_FILES="$(
+    python3 "$SOURCE_DIR/packaging/chromium_extension_manifest.py" \
+        "$SOURCE_DIR/chromium-extension/manifest.json"
+)"
+while IFS= read -r file; do
+    name="${file#"$SOURCE_DIR/chromium-extension/"}"
+    install -D -m 0644 "$file" "$APP_DIR/chromium-extension/$name"
+done <<< "$CHROMIUM_EXTENSION_FILES"
+install -m 0755 "$SOURCE_DIR/packaging/setup-chromium-extension.py" \
+    "$APP_DIR/packaging/"
+install -m 0644 "$SOURCE_DIR/packaging/chromium_extension_manifest.py" \
+    "$APP_DIR/packaging/"
 TOPCEC_HOME="$HOME_DIR" TOPCEC_APP_DIR="$APP_DIR" \
     bash "$SOURCE_DIR/packaging/install-firefox-native-host.sh"
 
