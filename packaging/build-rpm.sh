@@ -27,17 +27,21 @@ for file in LICENSE README.md PACKAGING.md RELEASE-AUDIT.md PROVENANCE.md; do
     install -m 0644 "$SOURCE_DIR/$file" "$ARCHIVE_ROOT/$file"
 done
 for file in topcec.service topcec-gui topcec-gui.desktop \
-    net.local.topcec.media.json setup-chromium-extension.py; do
+    net.local.topcec.media.json setup-chromium-extension.py \
+    chromium_extension_manifest.py; do
     install -m 0644 "$SOURCE_DIR/packaging/$file" "$ARCHIVE_ROOT/packaging/$file"
 done
 for file in manifest.json background.js video.js; do
-    install -m 0644 "$SOURCE_DIR/firefox-extension/$file" \
-        "$ARCHIVE_ROOT/firefox-extension/$file"
-    install -m 0644 "$SOURCE_DIR/chromium-extension/$file" \
-        "$ARCHIVE_ROOT/chromium-extension/$file"
+    install -m 0644 "$SOURCE_DIR/firefox-extension/$file" "$ARCHIVE_ROOT/firefox-extension/$file"
 done
-install -m 0644 "$SOURCE_DIR/chromium-extension/video-main.js" \
-    "$ARCHIVE_ROOT/chromium-extension/video-main.js"
+CHROMIUM_EXTENSION_FILES="$(
+    python3 "$SOURCE_DIR/packaging/chromium_extension_manifest.py" \
+        "$SOURCE_DIR/chromium-extension/manifest.json"
+)"
+while IFS= read -r file; do
+    name="${file#"$SOURCE_DIR/chromium-extension/"}"
+    install -D -m 0644 "$file" "$ARCHIVE_ROOT/chromium-extension/$name"
+done <<< "$CHROMIUM_EXTENSION_FILES"
 
 tar -C "$WORK_DIR" -czf "$WORK_DIR/SOURCES/topcec-$VERSION.tar.gz" \
     "topcec-$VERSION"

@@ -6,10 +6,31 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
+import tarfile
 import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def chromium_extension_payload():
+    manifest = json.loads((ROOT / 'chromium-extension/manifest.json').read_text())
+    scripts = []
+    background = manifest['background']
+    if 'service_worker' in background:
+        scripts.append(background['service_worker'])
+    scripts.extend(background.get('scripts', []))
+    for entry in manifest.get('content_scripts', []):
+        scripts.extend(entry.get('js', []))
+    names = ['manifest.json']
+    for name in scripts:
+        assert name.endswith('.js'), name
+        assert not Path(name).is_absolute() and '..' not in Path(name).parts, name
+        assert (ROOT / 'chromium-extension' / name).is_file(), name
+        if name not in names:
+            names.append(name)
+    return names
 
 
 class UserPackagingChecks(unittest.TestCase):
@@ -182,7 +203,33 @@ class UserPackagingChecks(unittest.TestCase):
                           (unit_dir / 'topcec.service').read_text(encoding='utf-8'))
             self.assertTrue(os.access(bin_dir / 'topcec-gui', os.X_OK))
             self.assertTrue(
-                (app_dir / 'chromium-extension/video-main.js').is_file())
+                (app_dir / 'packaging/chromium_extension_manifest.py').is_file())
+            extension_payload = chromium_extension_payload()
+            self.assertSetEqual(
+                {str(path.relative_to(app_dir / 'chromium-extension'))
+                 for path in (app_dir / 'chromium-extension').rglob('*')
+                 if path.is_file()},
+                set(extension_payload))
+            for name in extension_payload:
+                with self.subTest(chromium_payload=name):
+                    self.assertTrue((app_dir / 'chromium-extension' / name).is_file())
+            subprocess.run(
+                [sys.executable, str(app_dir / 'packaging/setup-chromium-extension.py'),
+                 'chromium'],
+                check=True, env=environment, capture_output=True, text=True)
+            setup_extension = data_home / 'topcec/browsers/chromium/extension'
+            self.assertSetEqual(
+                {str(path.relative_to(setup_extension))
+                 for path in setup_extension.rglob('*') if path.is_file()},
+                set(extension_payload))
+            updated_script = extension_payload[-1]
+            (app_dir / 'chromium-extension' / updated_script).write_text('stale')
+            subprocess.run(
+                ['bash', str(ROOT / 'packaging/install-user.sh')],
+                check=True, env=environment, capture_output=True, text=True)
+            self.assertEqual(
+                (app_dir / 'chromium-extension' / updated_script).read_bytes(),
+                (ROOT / 'chromium-extension' / updated_script).read_bytes())
             icon_path = data_home / 'icons/hicolor/scalable/apps/net.local.topcec.svg'
             desktop_path = data_home / 'applications/net.local.topcec.desktop'
             self.assertEqual(icon_path.read_bytes(),
@@ -206,8 +253,11 @@ class UserPackagingChecks(unittest.TestCase):
             for name in runtime_payload:
                 with self.subTest(uninstalled=name):
                     self.assertFalse((app_dir / 'cec-tv' / name).exists())
+            for name in extension_payload:
+                with self.subTest(uninstalled_chromium=name):
+                    self.assertFalse((app_dir / 'chromium-extension' / name).exists())
             self.assertFalse(
-                (app_dir / 'chromium-extension/video-main.js').exists())
+                (app_dir / 'packaging/chromium_extension_manifest.py').exists())
             self.assertFalse(icon_path.exists())
             self.assertFalse(desktop_path.exists())
             self.assertFalse(native_manifest.exists())
@@ -253,14 +303,74 @@ class UserPackagingChecks(unittest.TestCase):
         self.assertIn('net.local.topcec.media.json', spec)
         self.assertIn('%{_prefix}/lib/mozilla/native-messaging-hosts', spec)
         self.assertNotIn('%{_datadir}/mozilla/native-messaging-hosts', spec)
-        self.assertIn('chromium-extension/video-main.js', spec)
-        self.assertIn('chromium-extension/video-main.js', builder)
+        self.assertIn('chromium_extension_manifest.py', spec)
+        self.assertIn('chromium_extension_manifest.py', builder)
         self.assertIn('topcec-%{version}.tar.gz', spec)
         self.assertIn('topcec-$VERSION.tar.gz', builder)
         self.assertIn('_sourcedir $WORK_DIR/SOURCES', builder)
         self.assertIn('completed without producing an RPM artifact', builder)
         for third_party_material in ('legacy/', 'tests/original/', 'site-packages'):
             self.assertNotIn(third_party_material, spec + builder)
+
+    def test_manifest_drives_chromium_setup_rpm_and_source_payloads(self):
+        payload = chromium_extension_payload()
+        helper = ROOT / 'packaging/chromium_extension_manifest.py'
+        listed = subprocess.run(
+            [sys.executable, str(helper), str(ROOT / 'chromium-extension/manifest.json')],
+            check=True, capture_output=True, text=True)
+        self.assertEqual(
+            [Path(line).relative_to(ROOT / 'chromium-extension').as_posix()
+             for line in listed.stdout.splitlines()],
+            payload)
+        for file_name in (
+                'packaging/setup-chromium-extension.py',
+                'packaging/install-user.sh',
+                'packaging/uninstall-user.sh',
+                'packaging/build-rpm.sh',
+                'packaging/topcec.spec'):
+            with self.subTest(packaging_path=file_name):
+                self.assertIn('chromium_extension_manifest', (ROOT / file_name).read_text())
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tools = root / 'tools'
+            tools.mkdir()
+            archive = root / 'source.tar.gz'
+            rpmbuild = tools / 'rpmbuild'
+            rpmbuild.write_text(
+                '#!/bin/sh\n'
+                'set -eu\n'
+                'topdir=\n'
+                'for argument in "$@"; do\n'
+                '  case "$argument" in "_topdir "*) topdir="${argument#_topdir }" ;; esac\n'
+                'done\n'
+                'test -n "$topdir"\n'
+                'cp "$topdir"/SOURCES/*.tar.gz "$TOPCEC_TEST_SOURCE_ARCHIVE"\n'
+                'touch "$topdir/RPMS/topcec.rpm" "$topdir/SRPMS/topcec.src.rpm"\n')
+            rpmbuild.chmod(0o755)
+            subprocess.run(
+                ['bash', str(ROOT / 'packaging/build-rpm.sh')],
+                env={**os.environ, 'PATH': str(tools) + os.pathsep + os.environ['PATH'],
+                     'TOPCEC_TEST_SOURCE_ARCHIVE': str(archive),
+                     'TOPCEC_RPM_OUTPUT_DIR': str(root / 'dist')},
+                check=True, capture_output=True, text=True)
+            version = next(
+                line.split()[1] for line in (ROOT / 'packaging/topcec.spec').read_text().splitlines()
+                if line.startswith('Version:'))
+            with tarfile.open(archive) as source:
+                members = {member.name for member in source.getmembers()}
+            archive_root = f'topcec-{version}'
+            archived_payload = {
+                member.removeprefix(f'{archive_root}/chromium-extension/')
+                for member in members
+                if member.startswith(f'{archive_root}/chromium-extension/')
+                and Path(member).suffix in ('.json', '.js')
+            }
+            self.assertSetEqual(archived_payload, set(payload))
+            self.assertIn(
+                f'{archive_root}/packaging/chromium_extension_manifest.py', members)
+            self.assertIn(
+                f'{archive_root}/packaging/setup-chromium-extension.py', members)
 
     @unittest.skipIf(shutil.which('rpmbuild'), 'rpmbuild available; build path required')
     def test_rpm_builder_reports_missing_tool_without_installing(self):
