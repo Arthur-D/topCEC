@@ -2638,6 +2638,44 @@ class GuiChecks(unittest.TestCase):
         self.assertEqual(values['forceInhibitionApps'], [policy_id])
         engine.deleteLater()
 
+    def test_resolved_inhibitor_displays_name_reason_and_icon(self):
+        app = QGuiApplication.instance() or QGuiApplication([])
+        backend = GuiBackend(dbus_only=True)
+        backend._connection_state = 'connected'
+        backend._service_status = 'running'
+        resolved = {
+            'id': 'steam:1086940', 'name': "Baldur's Gate 3",
+            'icon': 'applications-games', 'steam_id': '1086940',
+            'inhibition_reason': 'Playing a game',
+        }
+        backend._service_data = {
+            'installed_apps': [], 'observed_apps': [resolved],
+            'active_inhibitor_apps': [resolved['id']],
+            'installed_apps_error': None, 'inhibitions_error': None,
+            'blocking_apps': [{
+                'app': "Baldur's Gate 3", 'reason': 'Playing a game',
+                'locationUnknown': False, 'identityUnknown': False,
+            }],
+        }
+        engine = QQmlApplicationEngine()
+        engine.rootContext().setContextProperty('topcec', backend)
+        engine.load(QUrl.fromLocalFile(str(ROOT / 'cec-tv/topcec.qml')))
+        window = engine.rootObjects()[0]
+        window.show()
+        window.setProperty('currentSection', 2)
+        app.processEvents()
+        row = self.app_row(engine, window, 0)
+        self.assertEqual(
+            row.findChild(QObject, 'appName:steam:1086940').property('text'),
+            "Baldur's Gate 3")
+        self.assertEqual(
+            row.findChild(QObject, 'appInhibitionReason:steam:1086940')
+            .property('text'), 'Playing a game')
+        icon = row.findChild(QObject, 'appIcon:steam:1086940')
+        self.assertIsNotNone(icon)
+        self.assertGreater(icon.property('width'), 0)
+        engine.deleteLater()
+
     def test_firefox_detection_failure_is_not_reported_as_no_blockers(self):
         app = QGuiApplication.instance() or QGuiApplication([])
         backend = GuiBackend(dbus_only=True)

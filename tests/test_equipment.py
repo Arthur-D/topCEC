@@ -37,6 +37,21 @@ class EquipmentChecks(unittest.TestCase):
             self.assertEqual(equipment.discover_apps(), [
                 {'id': 'player.desktop', 'name': 'Player', 'window_class': 'PlayerWindow'}])
 
+    def test_discovered_apps_include_theme_or_file_icons_and_flatpak_ids(self):
+        app = SimpleNamespace(
+            get_id=lambda: 'com.example.Player.desktop',
+            get_display_name=lambda: 'Player',
+            should_show=lambda: True,
+            get_icon=lambda: SimpleNamespace(to_string=lambda: 'com.example.Player'),
+            get_commandline=lambda: 'flatpak run com.example.Player',
+            get_string=lambda key: 'com.example.Player' if key == 'X-Flatpak' else None)
+        gio = SimpleNamespace(AppInfo=SimpleNamespace(get_all=lambda: [app]))
+        with patch.dict(sys.modules, {'gi.repository': SimpleNamespace(Gio=gio)}):
+            self.assertEqual(equipment.discover_apps(), [{
+                'id': 'com.example.Player.desktop', 'name': 'Player',
+                'icon': 'com.example.Player', 'flatpak_id': 'com.example.Player',
+            }])
+
     def test_equivalent_launchers_share_a_group_and_keep_their_desktop_ids(self):
         def entry(identity, command='webapp-manager', **properties):
             return SimpleNamespace(

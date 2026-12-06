@@ -59,6 +59,7 @@ install -m 0644 cec-tv/activity.js \
     cec-tv/equipment.py \
     cec-tv/firefox_media.py \
     cec-tv/chromium_media.py \
+    cec-tv/inhibitor_identity.py \
     cec-tv/standby_apps.py \
     cec-tv/firefox.js \
     cec-tv/monitor.py \
@@ -124,6 +125,7 @@ install -D -m 0644 cec-tv/net.local.topcec.svg \
 %{_topcec_appdir}/cec-tv/equipment.py
 %{_topcec_appdir}/cec-tv/firefox_media.py
 %{_topcec_appdir}/cec-tv/chromium_media.py
+%{_topcec_appdir}/cec-tv/inhibitor_identity.py
 %{_topcec_appdir}/cec-tv/standby_apps.py
 %{_topcec_appdir}/cec-tv/native_messaging.py
 %{_topcec_appdir}/cec-tv/firefox-native-host.py

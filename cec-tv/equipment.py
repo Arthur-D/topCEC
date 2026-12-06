@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 import re
+import shlex
 import struct
 import subprocess
 
@@ -119,8 +120,24 @@ def discover_apps():
             window_class = get_window_class() if get_window_class else None
             if window_class:
                 row['window_class'] = window_class
+            get_icon = getattr(app, 'get_icon', None)
+            icon = get_icon() if get_icon else None
+            if icon is not None:
+                try:
+                    icon_name = icon.to_string()
+                except (AttributeError, TypeError, RuntimeError):
+                    icon_name = None
+                if icon_name:
+                    row['icon'] = str(icon_name)
             get_commandline = getattr(app, 'get_commandline', None)
             commandline = get_commandline() if get_commandline else None
+            try:
+                executable = shlex.split(commandline or '')[0]
+            except (ValueError, IndexError):
+                executable = ''
+            if executable.startswith('/'):
+                row['executable'] = executable
+                row['executable_name'] = Path(executable).name
             steam_uri = re.search(
                 r"""(?:^|[\s"'])steam://rungameid/([0-9]+)(?=$|[\s"'])""",
                 commandline or '', re.IGNORECASE)
@@ -130,9 +147,20 @@ def discover_apps():
                 row['steam_id'] = steam_uri.group(1)
             elif steam_desktop:
                 row['steam_id'] = steam_desktop.group(1)
+            flatpak_id = None
+            get_string = getattr(app, 'get_string', None)
+            if get_string:
+                flatpak_id = get_string('X-Flatpak')
+            if not flatpak_id and commandline:
+                flatpak = re.search(r'(?:^|\s)flatpak\s+run(?:\s+[^-\s][^\s]*)*\s'
+                                    r'(?:--[^=\s]+(?:=[^\s]+)?\s+)*'
+                                    r'([A-Za-z0-9_][A-Za-z0-9_.-]*)',
+                                    commandline)
+                flatpak_id = flatpak.group(1) if flatpak else None
+            if flatpak_id:
+                row['flatpak_id'] = flatpak_id
             apps[identity] = row
 
-            get_string = getattr(app, 'get_string', None)
             get_boolean = getattr(app, 'get_boolean', None)
             # D-Bus activation uses the desktop ID to select the app.
             if (commandline and get_string and get_boolean
