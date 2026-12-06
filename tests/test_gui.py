@@ -111,7 +111,7 @@ class GuiChecks(unittest.TestCase):
         status = row.findChild(QObject, 'keepDisplayStatus:HDMI-A-2')
         self.assertTrue(toggle.property('enabled'))
         self.assertFalse(toggle.property('checked'))
-        self.assertTrue(status.property('text').startswith('Disabled:'))
+        self.assertEqual(status.property('text'), 'Disabled.')
         toggle_label = toggle.findChild(QObject, 'checkBoxLabel')
         self.assertTrue(toggle_label.property('selectByMouse'))
         self.assertTrue(toggle_label.property('readOnly'))
@@ -158,7 +158,9 @@ class GuiChecks(unittest.TestCase):
         toggle = row.findChild(QObject, 'keepDisplay:HDMI-A-2')
         status = row.findChild(QObject, 'keepDisplayStatus:HDMI-A-2')
         self.assertTrue(toggle.property('checked'))
-        self.assertIn('outside topCEC', status.property('text'))
+        self.assertEqual(
+            status.property('text'),
+            'Enabled and active (configured outside topCEC).')
         requests = []
         interface = Mock(isValid=Mock(return_value=True))
         with patch.object(backend, '_service_interface', return_value=interface), \
@@ -2623,8 +2625,12 @@ class GuiChecks(unittest.TestCase):
         self.assertFalse(window.findChild(QObject, 'showAllApps').property('checked'))
         self.assertEqual(app_list.property('count'), 1)
         row = self.app_row(engine, window, 0)
-        self.assertEqual(row.findChild(QObject, 'appName:' + policy_id).property('text'),
-                         'Unknown application — Playing a game')
+        app_name = row.findChild(QObject, 'appName:' + policy_id)
+        self.assertEqual(app_name.property('text'), 'Unknown application')
+        self.assertTrue(app_name.property('font').bold())
+        self.assertEqual(
+            row.findChild(QObject, 'appInhibitionReason:' + policy_id).property('text'),
+            'Playing a game')
         allow = row.findChild(QObject, 'idleApp:' + policy_id)
         force = row.findChild(QObject, 'forceApp:' + policy_id)
         self.assertFalse(allow.property('checked'))

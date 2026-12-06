@@ -303,6 +303,10 @@ class CecPower:
         if wake_requested or self.may_be_off:
             self.request('on', source=source)
 
+    def refresh(self):
+        if self.process is None and self.pending is None:
+            self.pending = 'status'
+
     def validate_port(self):
         fd = os.open(self.port, os.O_RDWR | os.O_NONBLOCK | os.O_NOCTTY)
         try:
@@ -333,10 +337,14 @@ class CecPower:
                 result = json.loads(output)
                 if self.process.returncode or not result.get('ok'):
                     raise RuntimeError(result.get('error', errors or 'CEC failed'))
-                log('CEC confirmed: TV ' + result['state'])
+                log(('CEC status: TV ' if self.sent == 'status'
+                     else 'CEC confirmed: TV ') + result['state'])
                 self.state_machine.confirm(result['state'])
             except Exception as error:
-                self.state_machine.fail(error, self.sent)
+                if self.sent == 'status':
+                    self.state_machine.set_fault(str(error))
+                else:
+                    self.state_machine.fail(error, self.sent)
                 log('CEC ERROR: ' + self.fault + '; further standby blocked')
                 if self.sent == 'on':
                     # A new activity event may queue a retry, at most once per
@@ -355,10 +363,13 @@ class CecPower:
                 [sys.executable, helper, action, '--port', self.port],
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                 start_new_session=True)
-            self.state_machine.begin(action)
+            if action != 'status':
+                self.state_machine.begin(action)
             self.process = process
             self.started, self.sent = time.monotonic(), action
-            if action == 'on':
+            if action == 'status':
+                log(f'CEC reading: status (adapter {self.port!r})')
+            elif action == 'on':
                 log(f'CEC sending: on (adapter {self.port!r}, '
                     f'trigger: {source or "unspecified"})')
             else:
@@ -1462,6 +1473,8 @@ def run(args, *, activity_provider_factory=None, media_provider=None,
             'cec_fault': power.fault if power else None,
             'power_state': 'unknown' if replacing_power else status_snapshot['power_state'],
         })
+        if replacing_power and power is not None:
+            power.refresh()
         retire(old_selector, 'Old input selector')
         if old_power is not None and old_power is not power:
             retire(old_power, 'Old CEC adapter')
@@ -1938,6 +1951,8 @@ def run(args, *, activity_provider_factory=None, media_provider=None,
         })
 
     configure_pointer_sources()
+    if power is not None and not startup_error:
+        power.refresh()
     loop = GLib.MainLoop()
     def poll():
         nonlocal worker, worker_started, next_scan, frames, scan_stamp

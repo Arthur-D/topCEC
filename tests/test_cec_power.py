@@ -72,6 +72,33 @@ class CecPowerChecks(unittest.TestCase):
             "CEC sending: on (adapter 'MOCK', trigger: first input event)")
         self.assertEqual(self.actions, ['off', 'on'])
 
+    def test_initial_status_read_confirms_power_without_sending_a_power_command(self):
+        self.power.refresh()
+        self.power.poll()
+
+        self.assertEqual(self.actions, ['status'])
+        self.assertEqual(self.power.sent, 'status')
+        self.assertEqual(self.power.state_machine.state.value, 'unknown')
+        self.children[0].finish(state='on')
+        self.power.poll()
+
+        self.assertEqual(self.power.state_machine.state.value, 'on')
+        self.assertFalse(self.power.may_be_off)
+        self.assertIsNone(self.power.fault)
+
+    def test_failed_initial_status_read_blocks_standby_without_requesting_wake(self):
+        self.power.refresh()
+        self.power.poll()
+        self.children[0].finish(ok=False)
+        self.power.poll()
+
+        self.assertEqual(self.actions, ['status'])
+        self.assertEqual(self.power.state_machine.state.value, 'fault')
+        self.assertFalse(self.power.may_be_off)
+        self.power.request('off')
+        self.power.poll()
+        self.assertEqual(self.actions, ['status'])
+
     def test_activity_cancels_inflight_standby_before_dispatching_wake(self):
         self.power.request('off')
         self.power.poll()

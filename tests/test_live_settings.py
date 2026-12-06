@@ -107,6 +107,7 @@ class TestPower(monitor.CecPower):
         self.validated = False
         self.closed = False
         self.poll = Mock()
+        self.refresh = Mock()
         self.request = Mock()
         self.activity = Mock()
 
@@ -575,6 +576,21 @@ class LiveSettingsChecks(unittest.TestCase):
     def apply(self, receiver, **changes):
         return json.loads(receiver.ApplySettings(json.dumps({
             **self.config(receiver), **changes})))
+
+    def test_startup_and_replaced_adapter_read_cec_status(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'config.json'
+
+            def scenario(context):
+                first = context.powers[0]
+                first.refresh.assert_called_once_with()
+                self.apply(context.receiver, cec_port='/mock/replacement-cec')
+                replacement = context.powers[-1]
+                self.assertIsNot(replacement, first)
+                self.assertTrue(replacement.validated)
+                replacement.refresh.assert_called_once_with()
+
+            self.run_service(path, scenario, initial={'cec_enabled': True})
 
     def test_add_remove_retain_inputs_and_persist_in_same_process(self):
         with tempfile.TemporaryDirectory() as directory:
