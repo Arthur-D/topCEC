@@ -152,6 +152,7 @@ class UserPackagingChecks(unittest.TestCase):
                 'TOPCEC_HOME': str(home),
                 'XDG_CONFIG_HOME': str(config_home),
                 'XDG_DATA_HOME': str(data_home),
+                'XDG_CACHE_HOME': str(root / 'cache'),
                 'TOPCEC_SKIP_SYSTEMCTL': '0',
                 'PATH': str(tools) + os.pathsep + os.environ['PATH'],
                 'TOPCEC_TEST_SYSTEMCTL_LOG': str(systemctl_log),
@@ -163,6 +164,7 @@ class UserPackagingChecks(unittest.TestCase):
             self.assertIn('daemon-reload does not reload its code', installation.stdout)
             self.assertIn('systemctl --user restart topcec.service', installation.stdout)
             self.assertEqual(systemctl_log.read_text(), '--user daemon-reload\n')
+            self.assertTrue((root / 'cache/topcec/flatpak-icons').is_dir())
 
             runtime_payload = {
                 path.name for path in (ROOT / 'cec-tv').iterdir()
