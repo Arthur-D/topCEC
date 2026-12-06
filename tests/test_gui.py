@@ -2252,6 +2252,75 @@ class GuiChecks(unittest.TestCase):
             self.assertFalse(field.property('readOnly'))
         engine.deleteLater()
 
+    def test_setup_and_app_policy_help_remain_available_as_disclosures(self):
+        app = QGuiApplication.instance() or QGuiApplication([])
+        backend = GuiBackend(dbus_only=True)
+        engine = QQmlApplicationEngine()
+        engine.rootContext().setContextProperty('topcec', backend)
+        engine.load(QUrl.fromLocalFile(str(ROOT / 'cec-tv/topcec.qml')))
+        window = engine.rootObjects()[0]
+        window.show()
+        app.processEvents()
+        instructions = window.findChild(QObject, 'setupInstructions')
+        diagnostics = window.findChild(QObject, 'setupDiagnostics')
+        self.assertFalse(instructions.property('visible'))
+        self.assertFalse(diagnostics.property('visible'))
+        self.assertTrue(window.findChild(QObject, 'retryConnectionButton').property('visible'))
+        QMetaObject.invokeMethod(window.findChild(QObject, 'setupInstructionsToggle'), 'click')
+        QMetaObject.invokeMethod(window.findChild(QObject, 'setupDiagnosticsToggle'), 'click')
+        self.assertTrue(instructions.property('visible'))
+        self.assertTrue(window.findChild(QObject, 'setupCommands').property('visible'))
+        self.assertTrue(diagnostics.property('visible'))
+
+        backend._connection_state = 'connected'
+        backend._service_status = 'running'
+        backend.changed.emit()
+        window.setProperty('currentSection', 2)
+        app.processEvents()
+        help_text = window.findChild(QObject, 'appPolicyHelp')
+        self.assertFalse(help_text.property('visible'))
+        QMetaObject.invokeMethod(window.findChild(QObject, 'appPolicyHelpToggle'), 'click')
+        self.assertTrue(help_text.property('visible'))
+        self.assertIn('Force block standby', help_text.property('text'))
+        window.setProperty('currentSection', 3)
+        app.processEvents()
+        QMetaObject.invokeMethod(window.findChild(QObject, 'openStandbyFromInput'), 'click')
+        self.assertEqual(window.property('currentSection'), 2)
+        engine.deleteLater()
+
+    def test_diagnostics_event_log_is_scrollable_without_hiding_actions(self):
+        app = QGuiApplication.instance() or QGuiApplication([])
+        backend = GuiBackend(dbus_only=True)
+        backend._connection_state = 'connected'
+        backend._service_status = 'running'
+        backend._service_data = {
+            'event_log': [{'time': '2026-11-24 20:00:00',
+                           'message': f'Event {index}'} for index in range(100)],
+        }
+        engine = QQmlApplicationEngine()
+        engine.rootContext().setContextProperty('topcec', backend)
+        engine.load(QUrl.fromLocalFile(str(ROOT / 'cec-tv/topcec.qml')))
+        window = engine.rootObjects()[0]
+        window.resize(900, 760)
+        window.show()
+        window.setProperty('currentSection', 4)
+        QTest.qWait(50)
+        scroll = window.findChild(QQuickItem, 'eventLogScroll')
+        log = window.findChild(QObject, 'eventLog')
+        self.assertTrue(scroll.property('visible'))
+        self.assertIn('Event 99', log.property('text'))
+        self.assertGreater(log.property('implicitHeight'), scroll.height())
+        self.assertTrue(window.findChild(QObject, 'simulateOnButton').property('visible'))
+        self.assertTrue(window.findChild(QObject, 'simulateOffButton').property('visible'))
+        self.assertEqual(window.findChild(QObject, 'diagnosticsDisplays').property('label'),
+                         'Displays')
+        QMetaObject.invokeMethod(window.findChild(QObject, 'eventLogToggle'), 'click')
+        self.assertFalse(scroll.property('visible'))
+        QMetaObject.invokeMethod(window.findChild(QObject, 'eventLogToggle'), 'click')
+        self.assertTrue(scroll.property('visible'))
+        self.assertIn('Event 99', log.property('text'))
+        engine.deleteLater()
+
     def test_caption_copy_preserves_button_clicks_and_page_copy_covers_disabled_text(self):
         app = QGuiApplication.instance() or QGuiApplication([])
         self.addCleanup(app.clipboard().setText, app.clipboard().text())
