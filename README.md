@@ -48,6 +48,8 @@ CEC adapter and read access to the selected input devices. Disable any older
 CEC controller that manages the same TV. After the service connects, check
 **Diagnostics** and verify wake and standby from **Overview**. The simulation
 switch only previews manual GUI actions; it does not pause background standby.
+At startup and after replacing the selected adapter, the host reads the TV's
+current CEC power status without changing it.
 
 You can also [build the optional Flatpak GUI](PACKAGING.md#flatpak). Start the
 host first, then install and open the GUI:
