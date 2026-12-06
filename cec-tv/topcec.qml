@@ -1214,55 +1214,9 @@ Kirigami.ApplicationWindow {
                             font.bold: true
                             text: topcec.connectionMessage
                         }
-                        SelectableLabel {
+                        Flow {
                             Layout.fillWidth: true
-                            wrapMode: Text.Wrap
-                            text: "To install the host service, open a terminal and clone the official repository. Then enter the topCEC repository root before running the installer."
-                        }
-                        SelectableLabel {
-                            Layout.fillWidth: true
-                            text: "1. Clone the repository and enter it:"
-                        }
-                        Controls.TextArea {
-                            objectName: "setupCommands"
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 58
-                            readOnly: true
-                            selectByMouse: true
-                            wrapMode: TextEdit.NoWrap
-                            text: "git clone https://github.com/Arthur-D/topCEC.git\ncd topCEC"
-                        }
-                        SelectableLabel {
-                            Layout.fillWidth: true
-                            text: "2. From the repository root, install the host service and GUI:"
-                        }
-                        Controls.TextArea {
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 34
-                            readOnly: true
-                            selectByMouse: true
-                            wrapMode: TextEdit.NoWrap
-                            text: "bash packaging/install-user.sh"
-                        }
-                        SelectableLabel {
-                            Layout.fillWidth: true
-                            wrapMode: Text.Wrap
-                            text: "3. Start the host service. CEC stays off until you configure a TV display and adapter:"
-                        }
-                        Controls.TextArea {
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 34
-                            readOnly: true
-                            selectByMouse: true
-                            wrapMode: TextEdit.NoWrap
-                            text: "systemctl --user enable --now topcec.service"
-                        }
-                        SelectableLabel {
-                            Layout.fillWidth: true
-                            wrapMode: Text.Wrap
-                            text: "4. Return here to configure your display and adapter. Use Retry Connection if needed."
-                        }
-                        RowLayout {
+                            spacing: Kirigami.Units.smallSpacing
                             CopyableButton {
                                 objectName: "retryConnectionButton"
                                 text: "Retry Connection"
@@ -1275,14 +1229,75 @@ Kirigami.ApplicationWindow {
                                 onClicked: Qt.openUrlExternally("https://github.com/Arthur-D/topCEC")
                             }
                         }
-                        SelectableHeading {
-                            level: 3
+                        DisclosureButton {
+                            id: setupInstructionsToggle
+                            objectName: "setupInstructionsToggle"
+                            text: "Install the host service"
+                        }
+                        ColumnLayout {
+                            objectName: "setupInstructions"
+                            Layout.fillWidth: true
+                            visible: setupInstructionsToggle.checked
+                            spacing: Kirigami.Units.smallSpacing
+                            SelectableLabel {
+                                Layout.fillWidth: true
+                                wrapMode: Text.Wrap
+                                text: "To install the host service, open a terminal and clone the official repository. Then enter the topCEC repository root before running the installer."
+                            }
+                            SelectableLabel {
+                                Layout.fillWidth: true
+                                text: "1. Clone the repository and enter it:"
+                            }
+                            Controls.TextArea {
+                                objectName: "setupCommands"
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 58
+                                readOnly: true
+                                selectByMouse: true
+                                wrapMode: TextEdit.NoWrap
+                                text: "git clone https://github.com/Arthur-D/topCEC.git\ncd topCEC"
+                            }
+                            SelectableLabel {
+                                Layout.fillWidth: true
+                                text: "2. From the repository root, install the host service and GUI:"
+                            }
+                            Controls.TextArea {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 34
+                                readOnly: true
+                                selectByMouse: true
+                                wrapMode: TextEdit.NoWrap
+                                text: "bash packaging/install-user.sh"
+                            }
+                            SelectableLabel {
+                                Layout.fillWidth: true
+                                wrapMode: Text.Wrap
+                                text: "3. Start the host service. CEC stays off until you configure a TV display and adapter:"
+                            }
+                            Controls.TextArea {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 34
+                                readOnly: true
+                                selectByMouse: true
+                                wrapMode: TextEdit.NoWrap
+                                text: "systemctl --user enable --now topcec.service"
+                            }
+                            SelectableLabel {
+                                Layout.fillWidth: true
+                                wrapMode: Text.Wrap
+                                text: "4. Return here to configure your display and adapter. Use Retry Connection if needed."
+                            }
+                        }
+                        DisclosureButton {
+                            id: setupDiagnosticsToggle
+                            objectName: "setupDiagnosticsToggle"
                             text: "Diagnostics"
                         }
                         Controls.TextArea {
                             objectName: "setupDiagnostics"
                             Layout.fillWidth: true
                             Layout.preferredHeight: 78
+                            visible: setupDiagnosticsToggle.checked
                             readOnly: true
                             selectByMouse: true
                             text: topcec.diagnostics
@@ -1504,6 +1519,10 @@ Kirigami.ApplicationWindow {
                                 level: 3
                                 text: "TV hardware"
                             }
+                            SelectableLabel {
+                                Layout.fillWidth: true
+                                text: "Select the TV display and CEC adapter used for power control."
+                            }
                             SurfaceFrame {
                                 objectName: "equipmentFormCard"
                                 Layout.fillWidth: true
@@ -1583,6 +1602,12 @@ Kirigami.ApplicationWindow {
                                 visible: topcec.configurationSource === "defaults"
                                 text: "No saved host configuration. Legacy hardware defaults are not selected."
                             }
+                            SelectableHeading {
+                                objectName: "keepDisplayHeading"
+                                Layout.fillWidth: true
+                                level: 3
+                                text: "Display connection persistence"
+                            }
                             SurfaceFrame {
                                 objectName: "keepDisplayFormCard"
                                 Layout.fillWidth: true
@@ -1591,12 +1616,6 @@ Kirigami.ApplicationWindow {
                                 ColumnLayout {
                                     width: parent.width
                                     spacing: Kirigami.Units.smallSpacing
-                                    SelectableHeading {
-                                        objectName: "keepDisplayHeading"
-                                        Layout.fillWidth: true
-                                        level: 3
-                                        text: "Display connection persistence"
-                                    }
                                     SelectableLabel {
                                         Layout.fillWidth: true
                                         text: "Choose which displays stay available to the operating system when powered off or temporarily disconnected. This can prevent display topology changes and interruptions to screen capture."
@@ -1842,8 +1861,19 @@ Kirigami.ApplicationWindow {
                             }
                         }
                         SelectableLabel {
+                            Layout.fillWidth: true
+                            text: "Choose the devices that can prevent TV standby. Input monitoring is controlled in Standby settings."
+                        }
+                        CopyableButton {
+                            objectName: "openStandbyFromInput"
+                            text: "Open Standby settings"
+                            flat: true
+                            onClicked: root.currentSection = 2
+                        }
+                        SelectableLabel {
                             objectName: "retainedInputs"
                             Layout.fillWidth: true
+                            color: Kirigami.Theme.neutralTextColor
                             visible: root.unresolvedInputs().length > 0
                             text: "Unlisted input paths\n"
                                 + root.unresolvedInputs().map(path => root.retainedValue(path)).join("\n")
@@ -1862,6 +1892,7 @@ Kirigami.ApplicationWindow {
                         SelectableLabel {
                             objectName: "unstableInputs"
                             Layout.fillWidth: true
+                            color: Kirigami.Theme.neutralTextColor
                             visible: root.unstableInputs().length > 0
                             text: "Some selected devices only have /dev/input/event paths. "
                                 + "These can change after reconnecting or restarting; check your selection if saving fails.\n"
@@ -1932,6 +1963,10 @@ Kirigami.ApplicationWindow {
                             visible: topcec.inputPermissionMessage.length > 0
                             text: "Input access recovery"
                             onClicked: root.openDiagnostics()
+                        }
+                        SelectableHeading {
+                            level: 3
+                            text: "Advanced input settings"
                         }
                         DisclosureButton {
                             id: manualPathsToggle
@@ -2021,11 +2056,25 @@ Kirigami.ApplicationWindow {
                         visible: root.currentSection === 2
                         ColumnLayout {
                             width: parent.width
+                            spacing: Kirigami.Units.smallSpacing
                             SelectableLabel {
                                 Layout.fillWidth: true
                                 text: (topcec.automaticIdleInhibition
-                                    ? "Active Plasma screen-idle requests can keep the TV on. Check Allow standby to make an exception for an app."
-                                    : "Turn off Allow standby to honor an app's Plasma screen-idle request. Update the host service to honor these requests by default.")
+                                    ? "Apps can keep the TV awake when they request screen-idle inhibition. Choose exceptions below."
+                                    : "Choose apps whose screen-idle requests should keep the TV awake. Update the host to honor these requests by default.")
+                            }
+                            DisclosureButton {
+                                id: appPolicyHelpToggle
+                                objectName: "appPolicyHelpToggle"
+                                text: "How app policies work"
+                            }
+                            SelectableLabel {
+                                objectName: "appPolicyHelp"
+                                Layout.fillWidth: true
+                                visible: appPolicyHelpToggle.checked
+                                text: (topcec.automaticIdleInhibition
+                                    ? "Check Allow standby to make an exception for an app."
+                                    : "Turn off Allow standby to honor an app's Plasma screen-idle request.")
                                     + " Unidentified PowerDevil requests appear by inhibition type and reason. Force block standby keeps the TV on while a named app has a window on a selected display, or while the exact unidentified request is active. These options control TV standby only."
                             }
                             CopyableCheckBox {
@@ -2562,22 +2611,9 @@ Kirigami.ApplicationWindow {
                             visible: topcec.firefoxAccessibilityHelp.length > 0
                             text: topcec.firefoxAccessibilityHelp
                         }
-                        Flow {
-                            objectName: "simulationActions"
-                            Layout.fillWidth: true
-                            spacing: Kirigami.Units.smallSpacing
-                            CopyableButton {
-                                objectName: "simulateOnButton"
-                                text: "Simulate on"
-                                icon.name: "system-shutdown"
-                                onClicked: topcec.simulatePower("on")
-                            }
-                            CopyableButton {
-                                objectName: "simulateOffButton"
-                                text: "Simulate standby"
-                                icon.name: "system-suspend"
-                                onClicked: topcec.simulatePower("off")
-                            }
+                        SelectableHeading {
+                            level: 3
+                            text: "Monitoring status"
                         }
                         FullWidthFrame {
                             Layout.fillWidth: true
@@ -2617,6 +2653,38 @@ Kirigami.ApplicationWindow {
                                 && text.length > 0 && text !== topcec.connectionMessage
                             text: topcec.standbyReason
                         }
+                        SelectableHeading {
+                            level: 3
+                            text: "Simulate power actions"
+                        }
+                        FullWidthFrame {
+                            Layout.fillWidth: true
+                            ColumnLayout {
+                                width: parent.width
+                                spacing: Kirigami.Units.smallSpacing
+                                SelectableLabel {
+                                    Layout.fillWidth: true
+                                    text: "Preview manual power actions without sending a CEC command. Background monitoring continues."
+                                }
+                                Flow {
+                                    objectName: "simulationActions"
+                                    Layout.fillWidth: true
+                                    spacing: Kirigami.Units.smallSpacing
+                                    CopyableButton {
+                                        objectName: "simulateOnButton"
+                                        text: "Simulate on"
+                                        icon.name: "system-shutdown"
+                                        onClicked: topcec.simulatePower("on")
+                                    }
+                                    CopyableButton {
+                                        objectName: "simulateOffButton"
+                                        text: "Simulate standby"
+                                        icon.name: "system-suspend"
+                                        onClicked: topcec.simulatePower("off")
+                                    }
+                                }
+                            }
+                        }
                         RowLayout {
                             Layout.fillWidth: true
                             SelectableHeading {
@@ -2634,7 +2702,7 @@ Kirigami.ApplicationWindow {
                             Layout.fillWidth: true
                             DiagnosticDevice {
                                 objectName: "diagnosticsDisplays"
-                                label: "TV display"
+                                label: "Displays"
                                 description: root.detectedDeviceText(topcec.detectedOutputs, true)
                             }
                             FormCard.FormDelegateSeparator {}
@@ -2700,17 +2768,27 @@ Kirigami.ApplicationWindow {
                                 text: "Recent events"
                                 checked: true
                             }
-                            Controls.TextArea {
-                                objectName: "eventLog"
+                            Controls.ScrollView {
+                                objectName: "eventLogScroll"
                                 Layout.fillWidth: true
+                                Layout.preferredHeight: Math.min(
+                                    Kirigami.Units.gridUnit * 12,
+                                    Math.max(Kirigami.Units.gridUnit * 3, eventLog.implicitHeight))
                                 visible: eventLogToggle.checked
-                                readOnly: true
-                                selectByMouse: true
-                                textFormat: TextEdit.PlainText
-                                wrapMode: TextEdit.Wrap
-                                text: topcec.eventLog
-                                Accessible.name: "Recent host service events"
-                                font.family: "monospace"
+                                clip: true
+                                Controls.ScrollBar.horizontal.policy: Controls.ScrollBar.AlwaysOff
+                                Controls.ScrollBar.vertical.policy: Controls.ScrollBar.AsNeeded
+                                Controls.TextArea {
+                                    id: eventLog
+                                    objectName: "eventLog"
+                                    readOnly: true
+                                    selectByMouse: true
+                                    textFormat: TextEdit.PlainText
+                                    wrapMode: TextEdit.Wrap
+                                    text: topcec.eventLog
+                                    Accessible.name: "Recent host service events"
+                                    font.family: "monospace"
+                                }
                             }
                         }
                     }

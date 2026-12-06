@@ -47,7 +47,7 @@ Run the service as your desktop user. That user needs read/write access to the
 CEC adapter and read access to the selected input devices. Disable any older
 CEC controller that manages the same TV. After the service connects, check
 **Diagnostics** and verify wake and standby from **Overview**. The simulation
-switch only previews manual GUI actions; it does not pause background standby.
+buttons only preview manual GUI actions; they do not pause background standby.
 At startup and after replacing the selected adapter, the host reads the TV's
 current CEC power status without changing it.
 
@@ -61,8 +61,9 @@ flatpak run net.local.topcec
 
 The bundle needs KDE Platform 6.11 from Flathub. The GUI can configure the host
 after it connects and has no direct access to CEC or input devices. Use **Retry
-Connection** after starting or updating the host. If the desktop menu opens the
-native GUI instead, use `flatpak run net.local.topcec` explicitly.
+Connection** after starting or updating the host. If the host is not installed,
+expand **Install the host service** for setup commands. If the desktop menu
+opens the native GUI instead, use `flatpak run net.local.topcec` explicitly.
 
 To update an existing checkout, reinstall the host files, restart the service,
 build/install the user Flatpak, and launch it, run:
