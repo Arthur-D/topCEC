@@ -826,6 +826,7 @@ Kirigami.ApplicationWindow {
 
     function appChoices() {
         let installedApps = topcec.installedApps
+        let installedById = new Map(installedApps.map(app => [app.id, app]))
         let installedBrowserIds = new Set(installedApps.map(app => browserForApp(app)?.id)
             .filter(Boolean))
         let firefox = installedApps.find(app => isFirefoxApp(app.id)) || null
@@ -871,6 +872,7 @@ Kirigami.ApplicationWindow {
             let firefoxMatch = isFirefoxApp(app.id)
             let key = browserId ? "browser:" + browserId : firefoxMatch ? "firefox"
                 : "app:" + (app.launcher_group || app.id)
+            let iconFile = installedById.get(app.id)?.icon_file || app.icon_file
             let existing = grouped.find(item => item.groupKey === key)
             if (existing) {
                 if (!existing.groupIds.includes(app.id))
@@ -878,6 +880,8 @@ Kirigami.ApplicationWindow {
                 if ((!existing.icon || existing.icon === "application-x-executable")
                         && app.icon)
                     existing.icon = app.icon
+                if (!existing.iconFile && iconFile)
+                    existing.iconFile = iconFile
                 if (!existing.inhibitionReason && app.inhibition_reason)
                     existing.inhibitionReason = app.inhibition_reason
                 continue
@@ -889,6 +893,7 @@ Kirigami.ApplicationWindow {
                           groupIds: [app.id], browserId: browserId,
                           isFirefox: firefoxMatch, groupKey: key,
                           icon: primary?.icon || app.icon || "application-x-executable",
+                          iconFile: installedById.get(primary?.id)?.icon_file || iconFile || "",
                           inhibitionReason: app.inhibition_reason || ""})
         }
         return grouped.filter(app => !query || ((showAllApps.checked
@@ -2025,7 +2030,8 @@ Kirigami.ApplicationWindow {
                                             Kirigami.Icon {
                                                 anchors.fill: parent
                                                 source: topcec.policyApplicationIcon(
-                                                    modelData.icon || "application-x-executable")
+                                                    modelData.icon || "application-x-executable",
+                                                    modelData.iconFile || "")
                                                 Accessible.ignored: true
                                             }
                                         }

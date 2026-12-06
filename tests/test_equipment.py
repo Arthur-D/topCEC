@@ -52,6 +52,27 @@ class EquipmentChecks(unittest.TestCase):
                 'icon': 'com.example.Player', 'flatpak_id': 'com.example.Player',
             }])
 
+    def test_flatpak_icon_is_copied_from_export_symlink_and_refreshed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            share = root / 'flatpak/exports/share'
+            launcher = share / 'applications/com.example.Player.desktop'
+            export = share / 'icons/hicolor/128x128/apps/com.example.Player.png'
+            export.parent.mkdir(parents=True)
+            deployed_icon = root / 'deployed.png'
+            deployed_icon.write_bytes(b'original icon')
+            export.symlink_to(deployed_icon)
+            cache = root / 'cache'
+
+            path = Path(equipment.cache_flatpak_icon(launcher, launcher.stem, cache))
+            self.assertEqual(path.parent, cache)
+            self.assertFalse(path.is_symlink())
+            self.assertEqual(path.read_bytes(), b'original icon')
+            deployed_icon.write_bytes(b'updated icon')
+            self.assertEqual(equipment.cache_flatpak_icon(launcher, launcher.stem, cache),
+                             str(path))
+            self.assertEqual(path.read_bytes(), b'updated icon')
+
     def test_equivalent_launchers_share_a_group_and_keep_their_desktop_ids(self):
         def entry(identity, command='webapp-manager', **properties):
             return SimpleNamespace(

@@ -8,8 +8,10 @@ APP_DIR="${TOPCEC_APP_DIR:-$HOME_DIR/.local/share/topcec}"
 BIN_DIR="${TOPCEC_BIN_DIR:-$HOME_DIR/.local/bin}"
 UNIT_DIR="${TOPCEC_USER_UNIT_DIR:-${XDG_CONFIG_HOME:-$HOME_DIR/.config}/systemd/user}"
 DATA_DIR="${XDG_DATA_HOME:-$HOME_DIR/.local/share}"
+CACHE_DIR="${XDG_CACHE_HOME:-$HOME_DIR/.cache}"
 
 install -d "$APP_DIR/cec-tv" "$BIN_DIR" "$UNIT_DIR"
+install -d -m 0700 "$CACHE_DIR/topcec/flatpak-icons"
 for file in \
     activity_policy.py cec_power_state.py configuration.py display_connection.py equipment.py firefox_media.py chromium_media.py inhibitor_identity.py standby_apps.py \
     native_messaging.py providers.py \
