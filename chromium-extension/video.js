@@ -9,10 +9,25 @@ function playingVideo(root) {
     return false;
 }
 
+function playingVideoInMainWorld() {
+    if (!document.documentElement) return null;
+    const token = `${Date.now().toString(16)}-${Math.random().toString(16).slice(2)}`;
+    const attribute = `data-topcec-video-${token}`;
+    document.documentElement.setAttribute("data-topcec-video-request", token);
+    document.dispatchEvent(new Event("topcec-video-state-query"));
+    const value = document.documentElement.getAttribute(attribute);
+    document.documentElement.removeAttribute(attribute);
+    document.documentElement.removeAttribute("data-topcec-video-request");
+    if (value === "true") return true;
+    if (value === "false") return false;
+    return null;
+}
+
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (message === "topcec-video-state") {
+        const mainWorld = playingVideoInMainWorld();
         sendResponse({
-            playing: playingVideo(document)
+            playing: mainWorld === null ? playingVideo(document) : mainWorld
         });
     }
 });

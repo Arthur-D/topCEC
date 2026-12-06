@@ -81,7 +81,8 @@ install -m 0644 firefox-extension/manifest.json firefox-extension/background.js 
     %{buildroot}%{_datadir}/topcec/topcec-firefox-media.zip manifest.json background.js video.js)
 install -d %{buildroot}%{_datadir}/topcec/chromium-extension \
     %{buildroot}%{_datadir}/topcec/packaging %{buildroot}%{_datadir}/topcec/cec-tv
-install -m 0644 chromium-extension/manifest.json chromium-extension/background.js chromium-extension/video.js \
+install -m 0644 chromium-extension/manifest.json chromium-extension/background.js \
+    chromium-extension/video.js chromium-extension/video-main.js \
     %{buildroot}%{_datadir}/topcec/chromium-extension/
 install -m 0755 packaging/setup-chromium-extension.py \
     %{buildroot}%{_datadir}/topcec/packaging/
