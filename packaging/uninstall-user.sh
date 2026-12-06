@@ -56,6 +56,7 @@ rm -f -- "$APP_DIR/firefox-extension/manifest.json" \
 rm -f -- "$APP_DIR/topcec-firefox-media.zip"
 rm -f -- "$APP_DIR/chromium-extension/manifest.json" \
     "$APP_DIR/chromium-extension/background.js" "$APP_DIR/chromium-extension/video.js" \
+    "$APP_DIR/chromium-extension/video-main.js" \
     "$APP_DIR/packaging/setup-chromium-extension.py"
 rmdir -- "$APP_DIR/chromium-extension" "$APP_DIR/packaging" 2>/dev/null || true
 rmdir -- "$APP_DIR/firefox-extension" 2>/dev/null || true

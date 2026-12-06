@@ -150,6 +150,10 @@ class ChromiumMediaChecks(unittest.TestCase):
             for mode in ([], ['--flatpak']):
                 command = [sys.executable, str(script), 'chromium', *mode]
                 subprocess.run(command, env=env, check=True, capture_output=True, text=True)
+                extension = home / (
+                    '.var/app/org.chromium.Chromium/data/topcec/extension'
+                    if mode else '.local/share/topcec/browsers/chromium/extension')
+                self.assertTrue((extension / 'video-main.js').is_file())
                 subprocess.run(command + ['--extension-id', 'a' * 32], env=env,
                                check=True, capture_output=True, text=True)
                 config = (home / '.var/app/org.chromium.Chromium/config'
@@ -164,6 +168,12 @@ class ChromiumMediaChecks(unittest.TestCase):
                                         capture_output=True, text=True)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(json.loads(manifest.read_text())['path'], '/unrelated')
+
+    def test_extension_detects_video_in_closed_shadow_roots(self):
+        if not shutil.which('node'):
+            self.skipTest('Node.js unavailable')
+        subprocess.run(['node', str(ROOT / 'tests/test_chromium_video.js')],
+                       check=True, timeout=10)
 
     def test_native_host_delivers_to_isolated_session_bus(self):
         if not shutil.which('dbus-run-session') or not shutil.which('gdbus'):

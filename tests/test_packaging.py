@@ -181,6 +181,8 @@ class UserPackagingChecks(unittest.TestCase):
             self.assertIn('%h/.local/share/topcec/cec-tv/start.py',
                           (unit_dir / 'topcec.service').read_text(encoding='utf-8'))
             self.assertTrue(os.access(bin_dir / 'topcec-gui', os.X_OK))
+            self.assertTrue(
+                (app_dir / 'chromium-extension/video-main.js').is_file())
             icon_path = data_home / 'icons/hicolor/scalable/apps/net.local.topcec.svg'
             desktop_path = data_home / 'applications/net.local.topcec.desktop'
             self.assertEqual(icon_path.read_bytes(),
@@ -204,6 +206,8 @@ class UserPackagingChecks(unittest.TestCase):
             for name in runtime_payload:
                 with self.subTest(uninstalled=name):
                     self.assertFalse((app_dir / 'cec-tv' / name).exists())
+            self.assertFalse(
+                (app_dir / 'chromium-extension/video-main.js').exists())
             self.assertFalse(icon_path.exists())
             self.assertFalse(desktop_path.exists())
             self.assertFalse(native_manifest.exists())
@@ -249,6 +253,8 @@ class UserPackagingChecks(unittest.TestCase):
         self.assertIn('net.local.topcec.media.json', spec)
         self.assertIn('%{_prefix}/lib/mozilla/native-messaging-hosts', spec)
         self.assertNotIn('%{_datadir}/mozilla/native-messaging-hosts', spec)
+        self.assertIn('chromium-extension/video-main.js', spec)
+        self.assertIn('chromium-extension/video-main.js', builder)
         self.assertIn('topcec-%{version}.tar.gz', spec)
         self.assertIn('topcec-$VERSION.tar.gz', builder)
         self.assertIn('_sourcedir $WORK_DIR/SOURCES', builder)
