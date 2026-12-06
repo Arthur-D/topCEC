@@ -16,6 +16,7 @@ import time
 DBUS_SERVICE = 'org.freedesktop.DBus'
 DBUS_PATH = '/org/freedesktop/DBus'
 DBUS_INTERFACE = 'org.freedesktop.DBus'
+DBUS_MONITOR_INTERFACE = 'org.freedesktop.DBus.Monitoring'
 POWERDEVIL_INTERFACE = 'org.kde.Solid.PowerManagement.PolicyAgent'
 PORTAL_INTERFACE = 'org.freedesktop.portal.Inhibit'
 PORTAL_IMPL_INTERFACE = 'org.freedesktop.impl.portal.Inhibit'
@@ -388,6 +389,7 @@ class DbusInhibitorIdentity:
         self.diagnostic_keys = set()
         self.owners = {}
         self.last_prune = 0.0
+        self.monitor_bus = None
         self._start_monitoring()
 
     def _start_monitoring(self):
@@ -402,27 +404,53 @@ class DbusInhibitorIdentity:
                     self.dbus.DBusException):
                 pass
         rules = [
-            "type='method_call',interface='" + PORTAL_INTERFACE + "',member='Inhibit',eavesdrop='true'",
-            "type='method_call',interface='" + PORTAL_IMPL_INTERFACE + "',member='Inhibit',eavesdrop='true'",
-            "type='method_call',interface='" + SCREENSAVER_INTERFACE + "',member='Inhibit',eavesdrop='true'",
-            "type='method_call',interface='" + SCREENSAVER_INTERFACE + "',member='UnInhibit',eavesdrop='true'",
-            "type='method_call',interface='" + POWERDEVIL_INTERFACE + "',member='AddInhibition',eavesdrop='true'",
-            "type='method_call',interface='" + POWERDEVIL_INTERFACE + "',member='ReleaseInhibition',eavesdrop='true'",
-            "type='method_return',sender='" + POWERDEVIL_INTERFACE
-            + "',eavesdrop='true'",
-            "type='error',sender='" + POWERDEVIL_INTERFACE + "',eavesdrop='true'",
-            "type='signal',interface='" + DBUS_INTERFACE + "',member='NameOwnerChanged',eavesdrop='true'",
-            "type='signal',interface='" + PORTAL_REQUEST_INTERFACE + "',member='Closed',eavesdrop='true'",
+            "type='method_call',interface='" + PORTAL_INTERFACE + "',member='Inhibit'",
+            "type='method_call',interface='" + PORTAL_IMPL_INTERFACE + "',member='Inhibit'",
+            "type='method_call',interface='" + SCREENSAVER_INTERFACE + "',member='Inhibit'",
+            "type='method_call',interface='" + POWERDEVIL_INTERFACE
+            + "',member='AddInhibition'",
+            "type='method_call',interface='" + POWERDEVIL_INTERFACE
+            + "',member='ReleaseInhibition'",
+            "type='method_return',sender='" + POWERDEVIL_INTERFACE + "'",
+            "type='error',sender='" + POWERDEVIL_INTERFACE + "'",
+            "type='signal',interface='" + DBUS_INTERFACE
+            + "',member='NameOwnerChanged'",
+            "type='signal',interface='" + PORTAL_REQUEST_INTERFACE
+            + "',member='Closed'",
         ]
+        monitor = None
         try:
-            self.bus.add_message_filter(self._message)
-            for rule in rules:
-                self.bus.add_match_string(rule)
-        except (AttributeError, self.dbus.DBusException) as error:
+            monitor = self.dbus.SessionBus(private=True)
+            self.monitor_bus = monitor
+            monitor.set_exit_on_disconnect(False)
+            monitor.call_on_disconnection(self._monitor_disconnected)
+            monitor.add_message_filter(self._message)
+            monitor.call_blocking(
+                DBUS_SERVICE, DBUS_PATH, DBUS_MONITOR_INTERFACE,
+                'BecomeMonitor', 'asu', (rules, 0), timeout=1.0)
+        except (AttributeError, OSError, TypeError, ValueError,
+                self.dbus.DBusException) as error:
             self.error = 'D-Bus request monitoring unavailable: ' + str(error)
             self._diagnostic(self.error + '; using fallback policy')
+            self.monitor_bus = None
+            if monitor is not None:
+                try:
+                    monitor.remove_message_filter(self._message)
+                except (AttributeError, OSError, self.dbus.DBusException):
+                    pass
+                try:
+                    monitor.close()
+                except (AttributeError, OSError, self.dbus.DBusException):
+                    pass
             return
         self.available = True
+
+    def _monitor_disconnected(self, connection):
+        if connection is not self.monitor_bus:
+            return
+        self.available = False
+        self.error = 'D-Bus request monitoring disconnected'
+        self._diagnostic(self.error + '; using fallback policy')
 
     def _diagnostic(self, message, key=None):
         key = key or message
@@ -700,6 +728,8 @@ class DbusInhibitorIdentity:
             elif interface == PORTAL_REQUEST_INTERFACE and member == 'Closed':
                 self._closed_request(message)
         self.prune()
+        if self.available:
+            return getattr(lowlevel, 'HANDLER_RESULT_HANDLED', 1)
         return getattr(lowlevel, 'HANDLER_RESULT_NOT_YET_HANDLED', 1)
 
     def prune(self, now=None):
