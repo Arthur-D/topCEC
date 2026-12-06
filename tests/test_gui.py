@@ -77,6 +77,53 @@ class GuiChecks(unittest.TestCase):
         self.assertFalse(backend.keepDisplayBusy)
         self.assertEqual(backend.keepDisplayActionMessage, '')
 
+    def test_keep_display_controls_remain_independent_for_each_output(self):
+        app = QGuiApplication.instance() or QGuiApplication([])
+        backend = GuiBackend(dbus_only=True)
+        backend._connection_state = 'connected'
+        backend._service_status = 'running'
+        backend._set_equipment({
+            'outputs': [{'path': 'HDMI-A-2', 'label': 'TV', 'connector': 'HDMI-A-2'},
+                        {'path': 'DP-1', 'label': 'Monitor', 'connector': 'DP-1'}],
+            'adapters': [], 'inputs': [], 'errors': [],
+        }, '')
+        backend._set_keep_display_states([
+            {'output': path, 'connector': path, 'state': 'disabled',
+             'active': False, 'pending': False, 'active_known': True,
+             'pending_known': True, 'mutable': True, 'message': 'Disabled.'}
+            for path in ('HDMI-A-2', 'DP-1')
+        ])
+        engine = QQmlApplicationEngine()
+        engine.rootContext().setContextProperty('topcec', backend)
+        engine.load(QUrl.fromLocalFile(str(ROOT / 'cec-tv/topcec.qml')))
+        window = engine.rootObjects()[0]
+        window.show()
+        window.setProperty('currentSection', 1)
+        app.processEvents()
+        choices = window.findChild(QObject, 'keepDisplayChoices')
+        self.assertEqual(choices.property('count'), 2)
+        engine.rootContext().setContextProperty('displayChoices', choices)
+        rows = [QQmlExpression(engine.rootContext(), window,
+                               f'displayChoices.itemAt({index})').evaluate()[0]
+                for index in range(2)]
+        toggles = {path: next(row.findChild(QObject, 'keepDisplay:' + path)
+                              for row in rows
+                              if row.findChild(QObject, 'keepDisplay:' + path))
+                   for path in ('HDMI-A-2', 'DP-1')}
+        requests = []
+        interface = Mock(isValid=Mock(return_value=True))
+        with patch.object(backend, '_service_interface', return_value=interface), \
+                patch.object(backend, '_async_call',
+                             side_effect=lambda _, method, callback, *args:
+                             requests.append((method, callback, args))):
+            QMetaObject.invokeMethod(toggles['DP-1'], 'click')
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(requests[0][0], 'SetKeepDisplayConnected')
+        self.assertEqual(json.loads(requests[0][2][0]), {
+            'display': 'DP-1', 'enabled': True, 'remove_external': False})
+        self.assertFalse(toggles['HDMI-A-2'].property('checked'))
+        engine.deleteLater()
+
     def test_keep_display_setting_reports_host_state_and_authentication_failure(self):
         app = QGuiApplication.instance() or QGuiApplication([])
         backend = GuiBackend(dbus_only=True)
@@ -921,6 +968,77 @@ class GuiChecks(unittest.TestCase):
         self.assertTrue(display.property('visible'))
         self.assertTrue(adapter.property('visible'))
         self.assertIsNotNone(app)
+        engine.deleteLater()
+
+    def test_overview_standby_status_uses_live_host_state(self):
+        app = QGuiApplication.instance() or QGuiApplication([])
+        backend = GuiBackend(dbus_only=True)
+        backend._connection_state = 'connected'
+        backend._service_status = 'running'
+        backend._standby_reason = 'Automatic standby allowed'
+        engine = QQmlApplicationEngine()
+        engine.rootContext().setContextProperty('topcec', backend)
+        engine.load(QUrl.fromLocalFile(str(ROOT / 'cec-tv/topcec.qml')))
+        window = engine.rootObjects()[0]
+        window.show()
+        status = window.findChild(QObject, 'overviewStandbyStatus')
+        self.assertTrue(status.property('visible'))
+        self.assertEqual(status.property('description'), 'Automatic standby allowed')
+
+        backend._service_data['playback_active'] = True
+        backend.changed.emit()
+        app.processEvents()
+        self.assertIn('Firefox audio', status.property('description'))
+        backend._service_data['playback_active'] = False
+        backend._standby_reason = 'Automatic standby blocked: Video Player is active'
+        backend.changed.emit()
+        app.processEvents()
+        self.assertIn('Video Player is active', status.property('description'))
+
+        backend._service_status = 'configuration-only'
+        backend.changed.emit()
+        app.processEvents()
+        self.assertIn('Monitoring is inactive', status.property('description'))
+
+        backend._connection_state = 'unavailable'
+        backend._connection_message = 'Host service unavailable'
+        backend.changed.emit()
+        app.processEvents()
+        self.assertEqual(status.property('description'), 'Host service unavailable')
+
+        backend._connection_state = 'connected'
+        backend.changed.emit()
+        QMetaObject.invokeMethod(status, 'clicked')
+        self.assertEqual(window.property('currentSection'), 2)
+        engine.deleteLater()
+
+    def test_overview_groups_reflow_without_hiding_navigation(self):
+        app = QGuiApplication.instance() or QGuiApplication([])
+        backend = GuiBackend(dbus_only=True)
+        backend._connection_state = 'connected'
+        backend._service_status = 'running'
+        engine = QQmlApplicationEngine()
+        engine.rootContext().setContextProperty('topcec', backend)
+        engine.load(QUrl.fromLocalFile(str(ROOT / 'cec-tv/topcec.qml')))
+        window = engine.rootObjects()[0]
+        window.resize(1200, 900)
+        window.show()
+        QTest.qWait(50)
+        grid = window.findChild(QQuickItem, 'overviewSummaryGrid')
+        display = window.findChild(QQuickItem, 'overviewDisplayGroup')
+        activity = window.findChild(QQuickItem, 'overviewActivityGroup')
+        self.assertEqual(grid.property('columns'), 2)
+        self.assertGreater(activity.x(), display.x())
+        self.assertGreater(display.width(), 0)
+        self.assertGreater(activity.width(), 0)
+
+        window.resize(380, 760)
+        QTest.qWait(50)
+        self.assertEqual(grid.property('columns'), 1)
+        self.assertGreater(activity.y(), display.y())
+        self.assertTrue(window.findChild(QObject, 'configureEquipmentButton').property('visible'))
+        self.assertTrue(window.findChild(QObject, 'configureInputButton').property('visible'))
+        self.assertEqual(window.findChild(QObject, 'standbyNavigation').property('text'), 'Standby')
         engine.deleteLater()
 
     def test_input_choices_are_expanded_and_copyable(self):
@@ -2423,6 +2541,8 @@ class GuiChecks(unittest.TestCase):
         firefox_audio = firefox_row.findChild(QObject, 'firefoxAudio')
         selector = window.findChild(QObject, 'mouseDisplayChoices')
         self.assertTrue(checkbox.property('checked'))
+        self.assertTrue(window.findChild(QObject, 'standbyInputCard').property('visible'))
+        self.assertTrue(window.findChild(QObject, 'activityDisplaysCard').property('visible'))
         self.assertFalse(firefox_audio.property('checked'))
         QMetaObject.invokeMethod(firefox_audio, 'click')
         self.assertEqual(selector.property('count'), 2)
@@ -2437,6 +2557,7 @@ class GuiChecks(unittest.TestCase):
         QMetaObject.invokeMethod(checkbox, 'click')
         self.assertTrue(window.property('settingsDirty'))
         self.assertTrue(window.property('equipmentReady'))
+        self.assertTrue(window.findChild(QObject, 'activityDisplaysCard').property('visible'))
         engine.rootContext().setContextProperty('mouseSelector', selector)
         def display(index):
             return QQmlExpression(engine.rootContext(), window,
@@ -2459,6 +2580,8 @@ class GuiChecks(unittest.TestCase):
         values = json.loads(QQmlExpression(
             engine.rootContext(), window, 'JSON.stringify(settingsValues())').evaluate()[0])
         self.assertEqual(config_from_settings(backend.config, values)['mouse_outputs'], [])
+        QMetaObject.invokeMethod(window.findChild(QObject, 'chooseStandbyInputButton'), 'click')
+        self.assertEqual(window.property('currentSection'), 3)
         engine.deleteLater()
 
     def test_kde_and_disabled_timeout_modes(self):

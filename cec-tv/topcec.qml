@@ -513,6 +513,11 @@ Kirigami.ApplicationWindow {
     readonly property string monitoringStatus: !topcec.backendAvailable ? "Unknown"
         : (root.serviceHealthy ? "Active"
             : (topcec.serviceStatus === "configuration-only" ? "Inactive" : topcec.serviceStatus))
+    readonly property string overviewStandbyStatus: !topcec.backendAvailable
+        ? topcec.connectionMessage
+        : (root.monitoringWarning ? root.monitoringWarningText
+            : (topcec.firefoxPlaybackActive ? "Firefox audio is keeping the TV awake."
+                : (topcec.standbyReason.length ? topcec.standbyReason : "Waiting for standby status.")))
 
     function detectedDeviceText(devices, includePath) {
         return devices.length ? devices.map(device => {
@@ -1365,67 +1370,113 @@ Kirigami.ApplicationWindow {
                             level: 3
                             text: "Equipment and standby"
                         }
+                        GridLayout {
+                            objectName: "overviewSummaryGrid"
+                            Layout.fillWidth: true
+                            columns: width >= Kirigami.Units.gridUnit * 36 ? 2 : 1
+                            columnSpacing: Kirigami.Units.mediumSpacing
+                            rowSpacing: Kirigami.Units.mediumSpacing
+
+                            ColumnLayout {
+                                objectName: "overviewDisplayGroup"
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                Layout.preferredWidth: 1
+                                Layout.alignment: Qt.AlignTop
+                                spacing: Kirigami.Units.smallSpacing
+                                SelectableHeading {
+                                    level: 4
+                                    text: "Display"
+                                }
+                                FullWidthFrame {
+                                    padding: 0
+                                    Layout.fillWidth: true
+                                    FormCard.FormTextDelegate {
+                                        id: displaySummary
+                                        objectName: "displaySummary"
+                                        visible: outputField.detected
+                                            || (manualOutput.checked && outputField.valueToSave.length > 0)
+                                        text: "TV display"
+                                        description: root.equipmentSummary(
+                                            outputField, "No display detected", "Display detection unavailable",
+                                            "Choose a detected display in the Display section")
+                                        leading: Kirigami.Icon {
+                                            source: "video-display"
+                                            implicitWidth: Kirigami.Units.iconSizes.medium
+                                            implicitHeight: Kirigami.Units.iconSizes.medium
+                                        }
+                                    }
+                                    FormCard.FormDelegateSeparator {
+                                        visible: displaySummary.visible && adapterSummary.visible
+                                    }
+                                    FormCard.FormTextDelegate {
+                                        id: adapterSummary
+                                        objectName: "adapterSummary"
+                                        text: "CEC adapter"
+                                        description: root.equipmentSummary(
+                                            adapterField, "No CEC adapter detected",
+                                            "CEC adapter detection unavailable",
+                                            "Choose a detected CEC adapter in the Display section")
+                                        leading: Kirigami.Icon {
+                                            source: "network-wired"
+                                            implicitWidth: Kirigami.Units.iconSizes.medium
+                                            implicitHeight: Kirigami.Units.iconSizes.medium
+                                        }
+                                    }
+                                    FormCard.FormDelegateSeparator {}
+                                    CopyableFormButton {
+                                        objectName: "configureEquipmentButton"
+                                        text: "Configure display and adapter…"
+                                        icon.name: "configure"
+                                        onClicked: root.currentSection = 1
+                                    }
+                                }
+                            }
+
+                            ColumnLayout {
+                                objectName: "overviewActivityGroup"
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                Layout.preferredWidth: 1
+                                Layout.alignment: Qt.AlignTop
+                                spacing: Kirigami.Units.smallSpacing
+                                SelectableHeading {
+                                    level: 4
+                                    text: "Standby activity"
+                                }
+                                FullWidthFrame {
+                                    padding: 0
+                                    Layout.fillWidth: true
+                                    CopyableFormButton {
+                                        text: "Automatic standby"
+                                        description: (root.monitoringWarning ? "Blocked · " : "") + root.timeoutSummary
+                                        icon.name: "preferences-system-power-management"
+                                        onClicked: root.currentSection = 2
+                                    }
+                                    FormCard.FormDelegateSeparator {}
+                                    CopyableFormButton {
+                                        objectName: "configureInputButton"
+                                        text: "Configure input devices…"
+                                        description: root.inputSelectionSummary()
+                                        icon.name: "input-keyboard"
+                                        onClicked: root.currentSection = 3
+                                    }
+                                }
+                            }
+                        }
+                        SelectableHeading {
+                            level: 4
+                            text: "Standby status"
+                        }
                         FullWidthFrame {
                             padding: 0
                             Layout.fillWidth: true
-                            FormCard.FormTextDelegate {
-                                id: displaySummary
-                                objectName: "displaySummary"
-                                visible: outputField.detected
-                                    || (manualOutput.checked && outputField.valueToSave.length > 0)
-                                text: "TV display"
-                                description: root.equipmentSummary(
-                                    outputField, "No display detected", "Display detection unavailable",
-                                    "Choose a detected display in the Display section")
-                                leading: Kirigami.Icon {
-                                    source: "video-display"
-                                    implicitWidth: Kirigami.Units.iconSizes.medium
-                                    implicitHeight: Kirigami.Units.iconSizes.medium
-                                }
-                            }
-                            FormCard.FormDelegateSeparator {
-                                visible: displaySummary.visible && adapterSummary.visible
-                            }
-                            FormCard.FormTextDelegate {
-                                id: adapterSummary
-                                objectName: "adapterSummary"
-                                visible: true
-                                text: "CEC adapter"
-                                description: root.equipmentSummary(
-                                    adapterField, "No CEC adapter detected",
-                                    "CEC adapter detection unavailable",
-                                    "Choose a detected CEC adapter in the Display section")
-                                leading: Kirigami.Icon {
-                                    source: "network-wired"
-                                    implicitWidth: Kirigami.Units.iconSizes.medium
-                                    implicitHeight: Kirigami.Units.iconSizes.medium
-                                }
-                            }
-                            FormCard.FormDelegateSeparator {
-                                visible: displaySummary.visible || adapterSummary.visible
-                            }
                             CopyableFormButton {
-                                objectName: "configureEquipmentButton"
-                                text: "Configure display and adapter…"
-                                icon.name: "configure"
-                                onClicked: root.currentSection = 1
-                            }
-                            FormCard.FormDelegateSeparator {}
-                            CopyableFormButton {
-                                text: "Automatic standby"
-                                description: (root.monitoringWarning ? "Blocked · " : "") + root.timeoutSummary
-                                icon.name: "preferences-system-power-management"
+                                objectName: "overviewStandbyStatus"
+                                text: "View standby details…"
+                                description: root.overviewStandbyStatus
+                                icon.name: root.monitoringWarning ? "dialog-warning" : "preferences-system-power-management"
                                 onClicked: root.currentSection = 2
-                            }
-                            FormCard.FormDelegateSeparator {}
-                            CopyableFormButton {
-                                objectName: "configureInputButton"
-                                text: "Configure input devices…"
-                                description: root.inputSelectionSummary()
-                                icon.name: "input-keyboard"
-                                onClicked: {
-                                    root.currentSection = 3
-                                }
                             }
                         }
                     }
@@ -1449,6 +1500,10 @@ Kirigami.ApplicationWindow {
                             Layout.preferredHeight: visible ? implicitHeight : 0
                             Layout.maximumHeight: visible ? -1 : 0
                             spacing: Kirigami.Units.smallSpacing
+                            SelectableHeading {
+                                level: 3
+                                text: "TV hardware"
+                            }
                             SurfaceFrame {
                                 objectName: "equipmentFormCard"
                                 Layout.fillWidth: true
@@ -1544,7 +1599,7 @@ Kirigami.ApplicationWindow {
                                     }
                                     SelectableLabel {
                                         Layout.fillWidth: true
-                                        text: "Keeps this display output available to the operating system even when the physical display is powered off or temporarily disconnected. This can prevent unwanted display topology changes and interruptions to screen capture."
+                                        text: "Choose which displays stay available to the operating system when powered off or temporarily disconnected. This can prevent display topology changes and interruptions to screen capture."
                                     }
                                     SelectableLabel {
                                         Layout.fillWidth: true
@@ -1646,6 +1701,10 @@ Kirigami.ApplicationWindow {
                             Layout.maximumWidth: Layout.preferredWidth
                             Layout.maximumHeight: visible ? -1 : 0
                             spacing: Kirigami.Units.smallSpacing
+                            SelectableHeading {
+                                level: 3
+                                text: "Idle timeout"
+                            }
                             SurfaceFrame {
                                 objectName: "standbyFormCard"
                                 Layout.fillWidth: true
@@ -1693,6 +1752,18 @@ Kirigami.ApplicationWindow {
                                         }
                                         SelectableLabel { text: "minutes" }
                                     }
+                                }
+                            }
+                            SelectableHeading {
+                                level: 3
+                                text: "Input activity"
+                            }
+                            SurfaceFrame {
+                                objectName: "standbyInputCard"
+                                Layout.fillWidth: true
+                                ColumnLayout {
+                                    width: parent.width
+                                    spacing: Kirigami.Units.smallSpacing
                                     CopyableCheckBox {
                                         id: considerInputDevices
                                         objectName: "considerInputDevices"
@@ -1701,11 +1772,28 @@ Kirigami.ApplicationWindow {
                                     }
                                     SelectableLabel {
                                         Layout.fillWidth: true
-                                        text: "Use selected input devices to prevent standby. Mouse movement is controlled separately below."
+                                        text: "Selected input devices can prevent standby. Mouse movement also requires a selected mouse."
                                     }
+                                    CopyableButton {
+                                        objectName: "chooseStandbyInputButton"
+                                        text: "Choose input devices…"
+                                        onClicked: root.currentSection = 3
+                                    }
+                                }
+                            }
+                            SelectableHeading {
+                                level: 3
+                                text: "Displays used for activity"
+                            }
+                            SurfaceFrame {
+                                objectName: "activityDisplaysCard"
+                                Layout.fillWidth: true
+                                ColumnLayout {
+                                    width: parent.width
+                                    spacing: Kirigami.Units.smallSpacing
                                     SelectableLabel {
                                         Layout.fillWidth: true
-                                        text: "Displays where mouse movement prevents standby"
+                                        text: "Choose displays where movement from a selected mouse can prevent standby. App activity is also considered on these displays."
                                     }
                                     Repeater {
                                         objectName: "mouseDisplayChoices"
@@ -1725,10 +1813,6 @@ Kirigami.ApplicationWindow {
                                         text: topcec.equipmentAvailabilityKnown
                                             ? "No displays detected. Saved selections are retained."
                                             : "Display detection unavailable. Saved selections are retained."
-                                    }
-                                    SelectableLabel {
-                                        Layout.fillWidth: true
-                                        text: "App activity can also prevent standby on selected displays."
                                     }
                                 }
                             }
