@@ -14,6 +14,7 @@ import tempfile
 import time
 
 from chromium_media import BROWSERS, executable_browser
+from inhibitor_identity import DbusInhibitorIdentity
 
 SERVICE = 'org.kde.Solid.PowerManagement.PolicyAgent'
 PATH = '/org/kde/Solid/PowerManagement/PolicyAgent'
@@ -114,7 +115,7 @@ def window_aliases(identity, details):
     return aliases
 
 
-def observed_apps(names, apps):
+def observed_apps(names, apps, requests=()):
     result = {}
     for name in names:
         key = app_key(name)
@@ -122,21 +123,48 @@ def observed_apps(names, apps):
                    if key in (app_key(app['id']), app_key(app['name']))]
         groups = {app.get('launcher_group') for app in matches}
         if len(matches) == 1:
-            app = matches[0]
+            app = dict(matches[0])
         else:
             app = {'id': name, 'name': inhibitor_display_name(name)}
             if len(groups) == 1 and None not in groups:
                 app['launcher_group'] = groups.pop()
         result[app['id']] = app
+    for request in requests:
+        if not isinstance(request, dict) or not isinstance(request.get('app'), str):
+            continue
+        record = result.get(request['app'])
+        if record is None:
+            matching = next((item for item in result.values()
+                             if app_key(item['id']) == app_key(request['app'])), None)
+            record = matching
+        if record is not None and isinstance(request.get('reason'), str):
+            record['inhibition_reason'] = request['reason']
+    return list(result.values())
+
+
+def merge_application_records(*groups):
+    result = {}
+    for apps in groups:
+        if not isinstance(apps, (list, tuple)):
+            continue
+        for app in apps:
+            if not isinstance(app, dict) or not isinstance(app.get('id'), str):
+                continue
+            existing = result.get(app['id'], {})
+            result[app['id']] = {**existing, **app}
     return list(result.values())
 
 
 class InhibitionHistory:
     def __init__(self, path):
         self.path = Path(path)
+        self.applications_path = self.path.with_name(
+            self.path.stem + '-applications.json')
         self.names = set()
+        self.applications = {}
         self.error = None
         self.dirty = False
+        self.applications_dirty = False
         self.next_retry = 0.0
         try:
             data = json.loads(self.path.read_text(encoding='utf-8'))
@@ -149,6 +177,27 @@ class InhibitionHistory:
         except (OSError, UnicodeError, ValueError) as error:
             self.error = ('Cannot read inhibitor history: ' + str(error)
                           + '; correct the file and restart the host service.')
+        try:
+            applications = json.loads(self.applications_path.read_text(encoding='utf-8'))
+            if not isinstance(applications, dict):
+                raise ValueError('Invalid stored inhibitor applications')
+            for identity, app in applications.items():
+                if (not isinstance(identity, str)
+                        or not isinstance(app, dict)
+                        or app.get('id') != identity
+                        or not isinstance(app.get('name'), str)):
+                    raise ValueError('Invalid stored inhibitor application')
+                self.applications[identity] = {
+                    key: value for key, value in app.items()
+                    if key in ('id', 'name', 'icon', 'steam_id', 'window_class',
+                               'launcher_group')
+                    and isinstance(value, str)
+                }
+        except FileNotFoundError:
+            pass
+        except (OSError, UnicodeError, ValueError) as error:
+            self.error = ('Cannot read inhibitor application history: ' + str(error)
+                          + '; correct the file and restart the host service.')
 
     def observe(self, requests, now=None):
         now = time.monotonic() if now is None else now
@@ -157,25 +206,52 @@ class InhibitionHistory:
         if not names.issubset(self.names):
             self.names.update(names)
             self.dirty = True
+        for request in requests:
+            identity = request.get('resolved_identity') if isinstance(request, dict) else None
+            if (not isinstance(identity, dict)
+                    or not isinstance(identity.get('id'), str)
+                    or not isinstance(identity.get('name'), str)):
+                continue
+            saved = {
+                key: value for key, value in identity.items()
+                if key in ('id', 'name', 'icon', 'steam_id', 'window_class',
+                           'launcher_group')
+                and isinstance(value, str)
+            }
+            if saved != self.applications.get(saved['id']):
+                self.applications[saved['id']] = saved
+                self.dirty = True
+                self.applications_dirty = True
         if (not self.dirty or now < self.next_retry
                 or self.error and self.error.startswith('Cannot read')):
             return
-        temporary = None
-        try:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            fd, temporary = tempfile.mkstemp(prefix=self.path.name + '.', dir=self.path.parent)
+        temporary_paths = []
+
+        def save(path, value):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            fd, temporary = tempfile.mkstemp(
+                prefix=path.name + '.', dir=path.parent)
+            temporary_paths.append(temporary)
             with os.fdopen(fd, 'w', encoding='utf-8') as stream:
-                json.dump(sorted(self.names), stream, ensure_ascii=False)
+                json.dump(value, stream, ensure_ascii=False, sort_keys=True)
                 stream.write('\n')
-            os.replace(temporary, self.path)
+            os.replace(temporary, path)
+            temporary_paths.remove(temporary)
+
+        try:
+            save(self.path, sorted(self.names))
+            if self.applications_dirty:
+                save(self.applications_path, self.applications)
             self.dirty = False
+            self.applications_dirty = False
             self.error = None
         except OSError as error:
             self.error = 'Cannot save inhibitor history: ' + str(error)
             self.next_retry = now + 10
         finally:
-            if temporary is not None and os.path.exists(temporary):
-                os.unlink(temporary)
+            for temporary in temporary_paths:
+                if os.path.exists(temporary):
+                    os.unlink(temporary)
 
 
 def forced_inhibitions(enabled, apps, windows, windows_fresh, outputs):
@@ -287,9 +363,12 @@ def evaluate_inhibitions(inhibitions, exceptions, apps, windows, windows_fresh, 
                    or any(row['output'] in ('', 'ingen', 'unknown') for row in app_windows))
         if not unknown and not any(row['output'] in outputs for row in app_windows):
             continue
+        resolved_identity = request.get('resolved_identity')
+        resolved_name = (resolved_identity.get('name')
+                         if isinstance(resolved_identity, dict) else None)
         item = {
             'app': ('Unknown application' if fallback_id
-                    else inhibitor_display_name(request['app'])),
+                    else resolved_name or inhibitor_display_name(request['app'])),
             'reason': request['reason'],
             'locationUnknown': unknown,
             'identityUnknown': (
@@ -332,6 +411,18 @@ class PlasmaInhibitions:
         self.next_poll = 0.0
         self.started = None
         self.generation = 0
+        self.applications = []
+        self.identity = DbusInhibitorIdentity(bus, dbus, clock=clock)
+
+    def set_applications(self, apps):
+        if isinstance(apps, list):
+            self.applications = [app for app in apps if isinstance(app, dict)]
+
+    def resolved_apps(self):
+        return self.identity.active_apps(self.requests)
+
+    def identity_diagnostics(self):
+        return self.identity.drain_diagnostics()
 
     def poll(self, now):
         if self.started is not None and now - self.started > MAX_AGE:
@@ -357,14 +448,18 @@ class PlasmaInhibitions:
             try:
                 result = []
                 for row in rows:
-                    if len(row) != 5 or any(not isinstance(value, str) for value in row[:4]):
+                    if (len(row) != 5
+                            or any(not isinstance(value, str) for value in row[:4])
+                            or not isinstance(row[4], (int, str))
+                            or not str(row[4]).isdigit()):
                         raise ValueError('Invalid Plasma inhibition entry')
                     result.append({'kind': str(row[0]), 'app': str(row[1]),
-                                   'reason': str(row[2]), 'mode': str(row[3])})
+                                   'reason': str(row[2]), 'mode': str(row[3]),
+                                   'cookie': int(row[4])})
             except (TypeError, ValueError) as error:
                 failed(error)
                 return
-            self.requests = result
+            self.requests = self.identity.apply(result, self.applications)
             self.stamp = self.clock()
             self.error = None
             self.started = None

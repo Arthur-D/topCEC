@@ -38,7 +38,7 @@ from chromium_media import BROWSERS, ChromiumMedia, browser_key, metadata_browse
 from standby_apps import (InhibitionHistory, PlasmaInhibitions, decode_windows,
                           evaluate_inhibitions, fallback_inhibition_id,
                           fallback_policy_apps, forced_inhibitions, is_screen_inhibition,
-                          observed_apps)
+                          merge_application_records, observed_apps)
 from providers import ActivityProvider as ActivityProviderContract
 from providers import CecBackend, MediaProvider as MediaProviderContract
 
@@ -1699,6 +1699,10 @@ def run(args, *, activity_provider_factory=None, media_provider=None,
         @dbus.service.method('net.local.CecActivity', in_signature='', out_signature='s')
         def GetStatus(self):
             now = time.monotonic()
+            policy_apps = merge_application_records(
+                equipment_snapshot.get('apps') or [],
+                list(inhibition_history.applications.values()),
+                plasma_inhibitions.resolved_apps())
             report_ttl = runtime_config['mapping_ttl_seconds']
             extension_reports = {
                 'firefox': (webextension_media.stamp is not None
@@ -1721,7 +1725,7 @@ def run(args, *, activity_provider_factory=None, media_provider=None,
                     'apps_error', 'Installed app discovery has not completed'),
                 'observed_apps': [
                     *observed_apps(
-                        inhibition_history.names, equipment_snapshot.get('apps') or []),
+                        inhibition_history.names, policy_apps, plasma_inhibitions.requests),
                     *fallback_policy_apps([
                         *runtime_config['idle_inhibition_apps'],
                         *runtime_config['idle_inhibition_exceptions'],
@@ -1737,7 +1741,7 @@ def run(args, *, activity_provider_factory=None, media_provider=None,
                         [request['app'] for request in plasma_inhibitions.requests
                          if is_screen_inhibition(request) and request['app'].strip()
                          and plasma_inhibitions.health(time.monotonic()) is None],
-                        equipment_snapshot.get('apps') or []),
+                        policy_apps),
                     *fallback_policy_apps(
                         fallback_inhibition_id(request)
                         for request in plasma_inhibitions.requests
@@ -1941,7 +1945,11 @@ def run(args, *, activity_provider_factory=None, media_provider=None,
         nonlocal scan_error, previous_status, warning_reported, previous_playback
         nonlocal previous_unknown_status, previous_allowed_fallbacks
         nonlocal startup_error, selector
+        plasma_inhibitions.set_applications(equipment_snapshot.get('apps') or [])
         plasma_inhibitions.poll(time.monotonic())
+        diagnostics = plasma_inhibitions.identity_diagnostics()
+        for message in diagnostics if isinstance(diagnostics, list) else []:
+            log(message)
         inhibition_history.observe(plasma_inhibitions.requests, time.monotonic())
         if power and not startup_error:
             pointer_sources.poll(time.monotonic())
@@ -2096,15 +2104,19 @@ def run(args, *, activity_provider_factory=None, media_provider=None,
             if runtime_config['firefox_audio_blocks_standby'] and media_outputs:
                 firefox_audio_error = firefox_audio_error or mapping_error
             inhibition_error = plasma_inhibitions.health(now)
+            policy_apps = merge_application_records(
+                equipment_snapshot.get('apps') or [],
+                list(inhibition_history.applications.values()),
+                plasma_inhibitions.resolved_apps())
             blocking_apps, allowed_fallback_apps = evaluate_inhibitions(
                 plasma_inhibitions.requests if inhibition_error is None else [],
                 runtime_config['idle_inhibition_exceptions'],
-                equipment_snapshot.get('apps') or [], app_windows,
+                policy_apps, app_windows,
                 app_windows_stamp is not None
                 and now - app_windows_stamp <= mapping.ttl,
                 media_outputs, runtime_config['force_inhibition_apps'])
             blocking_apps.extend(forced_inhibitions(
-                runtime_config['force_inhibition_apps'], equipment_snapshot.get('apps') or [],
+                runtime_config['force_inhibition_apps'], policy_apps,
                 app_windows, app_windows_stamp is not None
                 and now - app_windows_stamp <= mapping.ttl, media_outputs))
             unknown_blocking_apps = [

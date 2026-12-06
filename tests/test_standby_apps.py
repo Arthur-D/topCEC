@@ -9,14 +9,403 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'cec-tv'))
+from inhibitor_identity import (
+    ApplicationIdentityResolver, DbusInhibitorIdentity, ProcessIdentityResolver,
+    portal_sender_from_path, steam_app_id_from_cgroup,
+)
 from standby_apps import (
     InhibitionHistory, PlasmaInhibitions, decode_windows, evaluate_inhibitions,
     fallback_inhibition_details, fallback_inhibition_id, fallback_policy_apps,
     forced_inhibitions, matching_inhibitions, observed_apps,
 )
 
+METHOD_CALL = 1
+METHOD_RETURN = 2
+ERROR = 3
+SIGNAL = 4
+
+
+class FakeDbusMessage:
+    def __init__(self, message_type, interface='', member='', args=(), sender='',
+                 destination='', serial=0, reply_serial=0, path=''):
+        self.message_type = message_type
+        self.interface = interface
+        self.member = member
+        self.args = list(args)
+        self.sender = sender
+        self.destination = destination
+        self.serial = serial
+        self.reply_serial = reply_serial
+        self.path = path
+
+    def get_type(self):
+        return self.message_type
+
+    def get_interface(self):
+        return self.interface
+
+    def get_member(self):
+        return self.member
+
+    def get_args_list(self):
+        return self.args
+
+    def get_sender(self):
+        return self.sender
+
+    def get_destination(self):
+        return self.destination
+
+    def get_serial(self):
+        return self.serial
+
+    def get_reply_serial(self):
+        return self.reply_serial
+
+    def get_path(self):
+        return self.path
+
+
+class FakeProcessResolver:
+    def __init__(self, process):
+        self.process = process
+        self.same = True
+
+    def resolve(self, sender):
+        return self.process if self.process and sender == ':1.14896' else None
+
+    def still_same_process(self, process):
+        return self.same and process is self.process
+
+    def disconnect(self, sender):
+        pass
+
+
+class FakeIdentityBus:
+    def __init__(self, owners=None, process_id=3784831):
+        self.process_id = process_id
+        self.owners = owners or {
+            'org.freedesktop.portal.Desktop': ':1.portal',
+            'org.freedesktop.impl.portal.desktop.kde': ':1.backend',
+            'org.freedesktop.ScreenSaver': ':1.screensaver',
+            'org.kde.Solid.PowerManagement.PolicyAgent': ':1.powerdevil',
+        }
+        self.rules = []
+        self.filter = None
+
+    def add_message_filter(self, callback):
+        self.filter = callback
+
+    def add_match_string(self, rule):
+        self.rules.append(rule)
+
+    def call_blocking(self, service, path, interface, method, signature, args, **kwargs):
+        if method == 'GetNameOwner':
+            return self.owners.get(args[0], args[0])
+        if method == 'GetConnectionCredentials':
+            return {'ProcessID': self.process_id}
+        raise RuntimeError('Unexpected D-Bus call: ' + method)
+
+
+def fake_dbus():
+    return SimpleNamespace(
+        DBusException=RuntimeError,
+        lowlevel=SimpleNamespace(
+            MESSAGE_TYPE_METHOD_CALL=METHOD_CALL,
+            MESSAGE_TYPE_METHOD_RETURN=METHOD_RETURN,
+            MESSAGE_TYPE_ERROR=ERROR,
+            MESSAGE_TYPE_SIGNAL=SIGNAL))
+
 
 class StandbyAppsChecks(unittest.TestCase):
+    @staticmethod
+    def portal_messages():
+        return (
+            FakeDbusMessage(
+                METHOD_CALL, 'org.freedesktop.portal.Inhibit', 'Inhibit',
+                ['', 8, {'reason': 'Playing a game'}], sender=':1.14896',
+                destination='org.freedesktop.portal.Desktop', serial=10),
+            FakeDbusMessage(
+                METHOD_CALL, 'org.freedesktop.impl.portal.Inhibit', 'Inhibit',
+                ['/org/freedesktop/portal/desktop/request/1_14896/t',
+                 '', '', 8, {'reason': 'Playing a game'}],
+                sender=':1.portal',
+                destination='org.freedesktop.impl.portal.desktop.kde', serial=11),
+            FakeDbusMessage(
+                METHOD_CALL, 'org.kde.Solid.PowerManagement.PolicyAgent',
+                'AddInhibition', [4, '', 'Playing a game'], sender=':1.backend',
+                destination='org.kde.Solid.PowerManagement.PolicyAgent',
+                serial=12),
+            FakeDbusMessage(
+                METHOD_RETURN, args=[71], destination=':1.backend',
+                reply_serial=12, sender=':1.powerdevil'),
+        )
+
+    def test_portal_sender_path_is_strict_and_extracts_unique_name(self):
+        self.assertEqual(
+            portal_sender_from_path(
+                '/org/freedesktop/portal/desktop/request/1_14896/t'),
+            ':1.14896')
+        self.assertIsNone(portal_sender_from_path('/other/request/1_14896/t'))
+        self.assertIsNone(portal_sender_from_path(
+            '/org/freedesktop/portal/desktop/request/1_14896'))
+        self.assertIsNone(portal_sender_from_path(
+            '/org/freedesktop/portal/desktop/request/../../t'))
+
+    def test_steam_app_id_is_extracted_only_from_steam_systemd_scope(self):
+        self.assertEqual(steam_app_id_from_cgroup(
+            '/user.slice/user-1000.slice/app.slice/'
+            'app-steam-app1086940-3784288.scope'), '1086940')
+        self.assertIsNone(steam_app_id_from_cgroup(
+            'app-steam-app1086940-invalid.scope'))
+        self.assertIsNone(steam_app_id_from_cgroup(
+            'app-flatpak-app1086940-3784288.scope'))
+
+    def test_bg3_portal_cookie_resolves_game_and_not_steam_overlay(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            steamapps = home / 'SteamLibrary/steamapps'
+            steamapps.mkdir(parents=True)
+            (steamapps / 'appmanifest_1086940.acf').write_text(
+                '"AppState"\n{\n "appid" "1086940"\n '
+                '"name" "Baldur\'s Gate 3"\n}\n',
+                encoding='utf-8')
+            process = {
+                'pid': 3784831, 'start_time': 1234, 'comm': 'bg3',
+                'exe': str(steamapps / 'common/Baldurs Gate 3/bin/bg3'),
+                'cmdline': str(steamapps / 'common/Baldurs Gate 3/bin/bg3'),
+                'cgroup': ('0::/user.slice/user-1000.slice/user@1000.service/'
+                           'app.slice/app-steam-app1086940-3784288.scope'),
+            }
+            apps = ApplicationIdentityResolver(
+                home=home, steam_roots=[home / 'SteamLibrary'])
+            identity = DbusInhibitorIdentity(
+                FakeIdentityBus(), fake_dbus(), resolver=FakeProcessResolver(process),
+                app_resolver=apps)
+            for message in self.portal_messages():
+                identity._message(None, message)
+            rows = identity.apply([{
+                'kind': 'idle', 'app': '', 'reason': 'Playing a game',
+                'mode': 'block', 'cookie': 71,
+            }, {
+                'kind': 'idle', 'app': 'steam', 'reason': 'Playing a game',
+                'mode': 'block', 'cookie': 72,
+            }])
+            self.assertEqual(rows[0]['app'], 'steam:1086940')
+            self.assertEqual(rows[0]['resolved_identity']['name'], "Baldur's Gate 3")
+            self.assertEqual(rows[1]['app'], 'steam')
+            app_records = identity.active_apps(rows)
+            self.assertEqual([app['id'] for app in app_records], ['steam:1086940'])
+            self.assertTrue(any(
+                "Baldur's Gate 3" in message for message in identity.drain_diagnostics()))
+
+            windows = [
+                {'desktop': 'steam_app_1086940', 'class': 'steam_app_1086940',
+                 'output': 'TV'},
+                {'desktop': 'steam', 'class': 'steam', 'output': 'TV'},
+            ]
+            policies = [{
+                **app_records[0], 'steam_id': '1086940',
+            }, {'id': 'steam.desktop', 'name': 'Steam'}]
+            blocker = matching_inhibitions(
+                rows, ['steam:1086940'], policies, windows, True, 'TV')
+            self.assertEqual([item['app'] for item in blocker], ['steam'])
+            blocker = matching_inhibitions(
+                rows, ['steam.desktop'], policies, windows, True, 'TV')
+            self.assertEqual([item['app'] for item in blocker], ["Baldur's Gate 3"])
+
+    def test_call_reply_serial_and_cookie_are_required_for_correlation(self):
+        process = {
+            'pid': 1, 'start_time': 2, 'exe': '/usr/bin/player', 'comm': 'player',
+            'cgroup': '', 'cmdline': '/usr/bin/player',
+        }
+        identity = DbusInhibitorIdentity(
+            FakeIdentityBus(), fake_dbus(), resolver=FakeProcessResolver(process))
+        messages = self.portal_messages()
+        for message in messages[:-1]:
+            identity._message(None, message)
+        identity._message(None, FakeDbusMessage(
+            METHOD_RETURN, args=[71], destination=':1.backend',
+            reply_serial=99, sender=':1.powerdevil'))
+        row = identity.apply([{
+            'kind': 'idle', 'app': '', 'reason': 'Playing a game',
+            'mode': 'block', 'cookie': 71,
+        }])[0]
+        self.assertEqual(row['app'], '')
+        self.assertIsNotNone(fallback_inhibition_id(row))
+
+    def test_screensaver_request_and_portal_lifecycle_are_independent(self):
+        process = {
+            'pid': 1, 'start_time': 2, 'exe': '/usr/bin/player', 'comm': 'player',
+            'cgroup': '', 'cmdline': '/usr/bin/player',
+        }
+        identity = DbusInhibitorIdentity(
+            FakeIdentityBus(), fake_dbus(), resolver=FakeProcessResolver(process))
+        identity._message(None, FakeDbusMessage(
+            METHOD_CALL, 'org.freedesktop.ScreenSaver', 'Inhibit',
+            ['Player', 'Watching video'], sender=':1.14896',
+            destination='org.freedesktop.ScreenSaver', serial=20))
+        identity._message(None, FakeDbusMessage(
+            METHOD_CALL, 'org.kde.Solid.PowerManagement.PolicyAgent',
+            'AddInhibition', [4, '', 'Watching video'], sender=':1.screensaver',
+            destination='org.kde.Solid.PowerManagement.PolicyAgent', serial=21))
+        identity._message(None, FakeDbusMessage(
+            METHOD_RETURN, args=[99], destination=':1.screensaver',
+            reply_serial=21, sender=':1.powerdevil'))
+        request = {
+            'kind': 'idle', 'app': '', 'reason': 'Watching video',
+            'mode': 'block', 'cookie': 99,
+        }
+        self.assertEqual(identity.apply([request])[0]['app'], 'executable:/usr/bin/player')
+
+        for message in self.portal_messages():
+            identity._message(None, message)
+        portal_request = {
+            'kind': 'idle', 'app': '', 'reason': 'Playing a game',
+            'mode': 'block', 'cookie': 71,
+        }
+        self.assertEqual(identity.apply([portal_request])[0]['app'],
+                         'executable:/usr/bin/player')
+        identity._message(None, FakeDbusMessage(
+            SIGNAL, 'org.freedesktop.portal.Request', 'Closed',
+            path='/org/freedesktop/portal/desktop/request/1_14896/t'))
+        self.assertEqual(identity.apply([portal_request])[0]['app'], '')
+
+    def test_ambiguous_original_requests_never_claim_an_inhibitor(self):
+        process = {
+            'pid': 1, 'start_time': 2, 'exe': '/usr/bin/player', 'comm': 'player',
+            'cgroup': '', 'cmdline': '/usr/bin/player',
+        }
+        identity = DbusInhibitorIdentity(
+            FakeIdentityBus(), fake_dbus(), resolver=FakeProcessResolver(process))
+        original, forwarded, add, reply = self.portal_messages()
+        identity._message(None, original)
+        duplicate = FakeDbusMessage(
+            original.message_type, original.interface, original.member,
+            original.args, sender=original.sender, destination=original.destination,
+            serial=99)
+        identity._message(None, duplicate)
+        for message in (forwarded, add, reply):
+            identity._message(None, message)
+        row = identity.apply([{
+            'kind': 'idle', 'app': '', 'reason': 'Playing a game',
+            'mode': 'block', 'cookie': 71,
+        }])[0]
+        self.assertEqual(row['app'], '')
+        self.assertIsNotNone(fallback_inhibition_id(row))
+        self.assertTrue(any('not uniquely observed' in message
+                            for message in identity.drain_diagnostics()))
+
+    def test_unobserved_pid_reused_and_disconnected_requests_keep_fallback(self):
+        process = {
+            'pid': 1, 'start_time': 2, 'exe': '/usr/bin/player', 'comm': 'player',
+            'cgroup': '', 'cmdline': '/usr/bin/player',
+        }
+        resolver = FakeProcessResolver(process)
+        identity = DbusInhibitorIdentity(
+            FakeIdentityBus(), fake_dbus(), resolver=resolver)
+        request = {'kind': 'idle', 'app': '', 'reason': 'Playing a game',
+                   'mode': 'block', 'cookie': 71}
+        self.assertEqual(identity.apply([request])[0]['app'], '')
+        original, forwarded, add, reply = self.portal_messages()
+        identity._message(None, original)
+        resolver.same = False
+        identity._message(None, forwarded)
+        identity._message(None, add)
+        identity._message(None, reply)
+        self.assertEqual(identity.apply([request])[0]['app'], '')
+        identity._message(None, FakeDbusMessage(
+            SIGNAL, 'org.freedesktop.DBus', 'NameOwnerChanged',
+            ['ignored', ':1.14896', '']))
+        self.assertNotIn(':1.14896', identity.original_requests)
+
+    def test_monitoring_failure_and_powerdevil_restart_degrade_to_fallback(self):
+        class DeniedBus(FakeIdentityBus):
+            def add_match_string(self, rule):
+                raise RuntimeError('AccessDenied')
+
+        identity = DbusInhibitorIdentity(DeniedBus(), fake_dbus())
+        self.assertFalse(identity.available)
+        self.assertIn('using fallback policy', identity.drain_diagnostics()[0])
+        request = {'kind': 'idle', 'app': '', 'reason': 'Playing a game',
+                   'mode': 'block', 'cookie': 71}
+        self.assertIsNotNone(fallback_inhibition_id(identity.apply([request])[0]))
+
+        process = {
+            'pid': 1, 'start_time': 2, 'exe': '/usr/bin/player', 'comm': 'player',
+            'cgroup': '', 'cmdline': '/usr/bin/player',
+        }
+        identity = DbusInhibitorIdentity(
+            FakeIdentityBus(), fake_dbus(), resolver=FakeProcessResolver(process))
+        for message in self.portal_messages():
+            identity._message(None, message)
+        self.assertEqual(identity.apply([request])[0]['app'], 'executable:/usr/bin/player')
+        identity._message(None, FakeDbusMessage(
+            SIGNAL, 'org.freedesktop.DBus', 'NameOwnerChanged',
+            ['org.kde.Solid.PowerManagement.PolicyAgent',
+             ':1.powerdevil', ':1.restarted']))
+        self.assertEqual(identity.cookies, {})
+
+    def test_process_identity_checks_start_time_and_handles_missing_metadata(self):
+        with tempfile.TemporaryDirectory() as directory:
+            proc = Path(directory) / '42'
+            proc.mkdir()
+            fields = ['S', *('1' for _ in range(19))]
+            fields[19] = '1234'
+            (proc / 'stat').write_text('42 (player) ' + ' '.join(fields) + '\n',
+                                       encoding='ascii')
+            (proc / 'comm').write_text('player\n', encoding='ascii')
+            (proc / 'cmdline').write_bytes(b'/usr/bin/player\0')
+            (proc / 'cgroup').write_text('', encoding='ascii')
+            (proc / 'exe').symlink_to('/usr/bin/player')
+            (proc / 'root').mkdir()
+            resolver = ProcessIdentityResolver(
+                FakeIdentityBus(process_id=42), fake_dbus(), proc_root=directory)
+            first = resolver.resolve(':1.14896')
+            self.assertEqual((first['pid'], first['start_time'], first['exe']),
+                             (42, 1234, '/usr/bin/player'))
+            fields[19] = '9999'
+            (proc / 'stat').write_text('42 (player) ' + ' '.join(fields) + '\n',
+                                       encoding='ascii')
+            self.assertFalse(resolver.still_same_process(first))
+            resolver.disconnect(':1.14896')
+            self.assertEqual(resolver.cache, {})
+
+            (proc / 'stat').unlink()
+            self.assertIsNone(resolver.resolve(':1.14896'))
+
+    def test_steam_manifest_icon_and_stable_desktop_identity_are_cached(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            steam = root / '.local/share/Steam'
+            steamapps = steam / 'steamapps'
+            cache = steam / 'appcache/librarycache'
+            steamapps.mkdir(parents=True)
+            cache.mkdir(parents=True)
+            manifest = steamapps / 'appmanifest_1086940.acf'
+            icon = cache / '1086940_icon.png'
+            icon.write_bytes(b'icon')
+            process = {
+                'pid': 1, 'start_time': 2, 'exe': '/tmp/bg3', 'comm': 'bg3',
+                'cgroup': 'app-steam-app1086940-123.scope',
+            }
+            resolver = ApplicationIdentityResolver(home=root)
+            manifest.write_text(
+                '"AppState"\n{\n "appid" "1086940"\n'
+                ' "name" "Baldur\'s Gate 3"\n}\n',
+                encoding='utf-8')
+            first = resolver.resolve(process)
+            self.assertEqual(first['id'], 'steam:1086940')
+            self.assertEqual(first['name'], "Baldur's Gate 3")
+            self.assertEqual(first['icon'], str(icon))
+            resolver.set_installed_apps([{
+                'id': 'steam_app_1086940.desktop', 'name': "Baldur's Gate 3",
+                'steam_id': '1086940', 'icon': 'bg3',
+            }])
+            stable = resolver.resolve({**process, 'pid': 2, 'start_time': 99})
+            self.assertEqual(stable['id'], 'steam_app_1086940.desktop')
+            self.assertEqual(stable['icon'], 'bg3')
+
     def test_flatpak_chrome_inhibitor_uses_friendly_display_name(self):
         path = '/app/extra/chrome'
         self.assertEqual(observed_apps([path], []), [{'id': path, 'name': 'Google Chrome'}])
@@ -79,6 +468,30 @@ class StandbyAppsChecks(unittest.TestCase):
             history.observe(requests, 11)
             self.assertIsNone(history.error)
             self.assertEqual(InhibitionHistory(path).names, {'Player'})
+
+    def test_resolved_application_details_survive_restart_without_pid_identity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'history.json'
+            history = InhibitionHistory(path)
+            history.observe([{
+                'kind': 'idle', 'app': 'steam:1086940',
+                'reason': 'Playing a game',
+                'resolved_identity': {
+                    'id': 'steam:1086940', 'name': "Baldur's Gate 3",
+                    'steam_id': '1086940', 'icon': 'applications-games',
+                },
+            }])
+            restarted = InhibitionHistory(path)
+            self.assertEqual(restarted.names, {'steam:1086940'})
+            self.assertEqual(restarted.applications, {
+                'steam:1086940': {
+                    'id': 'steam:1086940', 'name': "Baldur's Gate 3",
+                    'steam_id': '1086940', 'icon': 'applications-games',
+                },
+            })
+            self.assertEqual(observed_apps(
+                restarted.names, list(restarted.applications.values()))[0]['name'],
+                "Baldur's Gate 3")
 
     def test_steam_window_matches_selected_game_and_display(self):
         apps = [{'id': 'game.desktop', 'name': 'Game', 'steam_id': '553850',

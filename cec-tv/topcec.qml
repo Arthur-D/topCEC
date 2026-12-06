@@ -875,6 +875,11 @@ Kirigami.ApplicationWindow {
             if (existing) {
                 if (!existing.groupIds.includes(app.id))
                     existing.groupIds.push(app.id)
+                if ((!existing.icon || existing.icon === "application-x-executable")
+                        && app.icon)
+                    existing.icon = app.icon
+                if (!existing.inhibitionReason && app.inhibition_reason)
+                    existing.inhibitionReason = app.inhibition_reason
                 continue
             }
             let primary = browserId ? browserApp(browserId) : (firefoxMatch ? firefox : null)
@@ -882,7 +887,9 @@ Kirigami.ApplicationWindow {
                           name: browserId ? chromiumBrowsers.find(item => item.id === browserId).name
                               : (firefoxMatch ? primary.name : app.name),
                           groupIds: [app.id], browserId: browserId,
-                          isFirefox: firefoxMatch, groupKey: key})
+                          isFirefox: firefoxMatch, groupKey: key,
+                          icon: primary?.icon || app.icon || "application-x-executable",
+                          inhibitionReason: app.inhibition_reason || ""})
         }
         return grouped.filter(app => !query || ((showAllApps.checked
             || app.groupIds.some(id => topcec.activeInhibitorApps.includes(id)))
@@ -1987,26 +1994,59 @@ Kirigami.ApplicationWindow {
                                     rowSpacing: 0
                                     readonly property real policyWidth: allowStandby.implicitWidth
                                         + forceStandby.implicitWidth + columnSpacing
+                                    readonly property real iconWidth:
+                                        Kirigami.Units.iconSizes.medium
+                                        + Kirigami.Units.smallSpacing
                                     readonly property real minimumNameWidth: Kirigami.Units.gridUnit * 6
                                     readonly property real policyRowWidth: policyWidth + columnSpacing
-                                    readonly property bool stackName: width < minimumNameWidth + policyRowWidth
+                                    readonly property bool stackName: width
+                                        < iconWidth + minimumNameWidth + policyRowWidth
                                     readonly property bool stackPolicies: width < policyWidth
                                     readonly property bool browserAudio: modelData.browserId.length > 0
                                     readonly property real nameWidth: stackName ? width
+                                        - iconWidth
                                         : Math.min(Kirigami.Units.gridUnit * 10,
-                                            width - policyRowWidth)
+                                            width - policyRowWidth - iconWidth)
 
-                                    SelectableLabel {
-                                        objectName: "appName:" + modelData.id
+                                    RowLayout {
                                         Layout.row: 0
                                         Layout.column: 0
                                         Layout.columnSpan: appRow.stackName ? 4 : 1
-                                        Layout.minimumWidth: appRow.nameWidth
-                                        Layout.preferredWidth: appRow.nameWidth
-                                        Layout.maximumWidth: appRow.nameWidth
+                                        Layout.minimumWidth: appRow.nameWidth + appRow.iconWidth
+                                        Layout.preferredWidth: appRow.nameWidth + appRow.iconWidth
+                                        Layout.maximumWidth: appRow.nameWidth + appRow.iconWidth
                                         Layout.alignment: Qt.AlignTop | Qt.AlignLeft
-                                        text: modelData.name
-                                        topPadding: Kirigami.Units.smallSpacing
+                                        spacing: Kirigami.Units.smallSpacing
+                                        Item {
+                                            objectName: "appIcon:" + modelData.id
+                                            Layout.preferredWidth: Kirigami.Units.iconSizes.medium
+                                            Layout.preferredHeight: Kirigami.Units.iconSizes.medium
+                                            Layout.alignment: Qt.AlignTop
+                                            Kirigami.Icon {
+                                                anchors.fill: parent
+                                                source: topcec.policyApplicationIcon(
+                                                    modelData.icon || "application-x-executable")
+                                                Accessible.ignored: true
+                                            }
+                                        }
+                                        ColumnLayout {
+                                            Layout.fillWidth: true
+                                            Layout.alignment: Qt.AlignTop
+                                            spacing: 0
+                                            SelectableLabel {
+                                                objectName: "appName:" + modelData.id
+                                                Layout.fillWidth: true
+                                                Layout.alignment: Qt.AlignTop
+                                                text: modelData.name
+                                            }
+                                            SelectableLabel {
+                                                objectName: "appInhibitionReason:" + modelData.id
+                                                Layout.fillWidth: true
+                                                visible: modelData.inhibitionReason.length > 0
+                                                text: modelData.inhibitionReason
+                                                color: Kirigami.Theme.disabledTextColor
+                                            }
+                                        }
                                     }
                                     CopyableCheckBox {
                                         id: allowStandby
