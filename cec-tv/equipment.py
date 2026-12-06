@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Read-only host equipment inventory; never opens devices or sends CEC commands."""
 import json
+import os
 from pathlib import Path
 import re
 import shlex
 import struct
 import subprocess
+from tempfile import NamedTemporaryFile
 
 from display_connection import identify_connector
 
@@ -104,11 +106,50 @@ def discover_equipment():
     return result
 
 
+def cache_flatpak_icon(launcher, icon_name, cache_dir):
+    # Exports are symlinks into deployments. Copy the image on the host so
+    # the GUI only needs read access to topCEC's icon directory.
+    if not launcher or not re.fullmatch(r'[\w.-]+', icon_name):
+        return None
+    share = Path(launcher).parent.parent
+    if share.parts[-2:] not in (('export', 'share'), ('exports', 'share')):
+        return None
+    theme = share / 'icons/hicolor'
+    sizes = ('scalable', '128x128', '256x256', '64x64', '512x512',
+             '48x48', '32x32', '24x24', '16x16')
+    for size in sizes:
+        suffix = '.svg' if size == 'scalable' else '.png'
+        source = theme / size / 'apps' / (icon_name + suffix)
+        try:
+            with source.open('rb') as stream:
+                data = stream.read(1024 * 1024 + 1)
+            if not data or len(data) > 1024 * 1024:
+                continue
+            cache_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            target = cache_dir / source.name
+            if not target.is_file() or target.read_bytes() != data:
+                temporary = None
+                try:
+                    with NamedTemporaryFile(dir=cache_dir, delete=False) as stream:
+                        temporary = Path(stream.name)
+                        stream.write(data)
+                    temporary.replace(target)
+                finally:
+                    if temporary is not None:
+                        temporary.unlink(missing_ok=True)
+            return str(target)
+        except OSError:
+            continue
+    return None
+
+
 def discover_apps():
     from gi.repository import Gio
 
     apps = {}
     launchers = {}
+    cache_dir = Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache')
+    cache_dir = cache_dir / 'topcec/flatpak-icons'
     for app in Gio.AppInfo.get_all():
         identity = app.get_id()
         name = app.get_display_name()
@@ -159,6 +200,12 @@ def discover_apps():
                 flatpak_id = flatpak.group(1) if flatpak else None
             if flatpak_id:
                 row['flatpak_id'] = flatpak_id
+                get_filename = getattr(app, 'get_filename', None)
+                if get_filename:
+                    cached = cache_flatpak_icon(
+                        get_filename(), row.get('icon', flatpak_id), cache_dir)
+                    if cached:
+                        row['icon_file'] = cached
             apps[identity] = row
 
             get_boolean = getattr(app, 'get_boolean', None)

@@ -56,8 +56,26 @@ def application_icon():
     return QIcon.fromTheme(APP_ID, fallback)
 
 
+def policy_application_icon(source, exported_file=''):
+    if exported_file:
+        try:
+            stamp = Path(exported_file).stat().st_mtime_ns
+        except OSError:
+            pass
+        else:
+            icon = cached_exported_icon(exported_file, stamp)
+            if not icon.isNull():
+                return icon
+    return theme_application_icon(source)
+
+
 @lru_cache(maxsize=256)
-def policy_application_icon(source):
+def cached_exported_icon(path, _stamp):
+    return QIcon(path)
+
+
+@lru_cache(maxsize=256)
+def theme_application_icon(source):
     generic = QIcon.fromTheme('application-x-executable')
     if not isinstance(source, str) or not source:
         return generic
@@ -239,9 +257,9 @@ class GuiBackend(QObject):
     def applicationIcon(self):
         return application_icon()
 
-    @Slot(str, result=QIcon)
-    def policyApplicationIcon(self, source):
-        return policy_application_icon(source)
+    @Slot(str, str, result=QIcon)
+    def policyApplicationIcon(self, source, exported_file):
+        return policy_application_icon(source, exported_file)
 
     @Property(str, notify=changed)
     def serviceStatus(self):

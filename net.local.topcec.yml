@@ -11,6 +11,7 @@ finish-args:
   - --socket=wayland
   - --socket=fallback-x11
   - --talk-name=net.local.CecActivity
+  - --filesystem=xdg-cache/topcec/flatpak-icons:ro
   - --env=QT_QUICK_CONTROLS_STYLE=org.kde.desktop
 modules:
   - packaging/flatpak/pyside.yml
