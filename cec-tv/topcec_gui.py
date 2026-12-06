@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Optional KDE control panel for the topCEC user service."""
 import json
+from functools import lru_cache
 import os
 from pathlib import Path
 import re
@@ -53,6 +54,18 @@ def application_icon():
         f'icons/hicolor/scalable/apps/{APP_ID}.svg')
     fallback = QIcon(installed or str(Path(__file__).with_name(f'{APP_ID}.svg')))
     return QIcon.fromTheme(APP_ID, fallback)
+
+
+@lru_cache(maxsize=256)
+def policy_application_icon(source):
+    generic = QIcon.fromTheme('application-x-executable')
+    if not isinstance(source, str) or not source:
+        return generic
+    path = Path(source)
+    if path.is_absolute():
+        icon = QIcon(str(path))
+        return icon if not icon.isNull() else generic
+    return QIcon.fromTheme(source, generic)
 
 
 def available_outputs():
@@ -225,6 +238,10 @@ class GuiBackend(QObject):
     @Property(QIcon, constant=True)
     def applicationIcon(self):
         return application_icon()
+
+    @Slot(str, result=QIcon)
+    def policyApplicationIcon(self, source):
+        return policy_application_icon(source)
 
     @Property(str, notify=changed)
     def serviceStatus(self):
