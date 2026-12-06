@@ -246,6 +246,78 @@ class StandbyAppsChecks(unittest.TestCase):
                 rows, ['steam.desktop'], policies, windows, True, 'TV')
             self.assertEqual([item['app'] for item in blocker], ["Baldur's Gate 3"])
 
+    def test_aggregate_cookie_matches_exact_powerdevil_application_rows(self):
+        game = {
+            'pid': 1, 'start_time': 2, 'exe': '/games/bg3',
+            'comm': 'bg3', 'cgroup': 'app-steam-app1086940-123.scope',
+        }
+        overlay = {
+            'pid': 2, 'start_time': 3, 'exe': '/steam/gameoverlayui',
+            'comm': 'gameoverlayui', 'cgroup': '',
+        }
+        resolver = Mock()
+        resolver.resolve.side_effect = {
+            ':1.14896': game, ':1.14897': overlay,
+        }.get
+        resolver.still_same_process.return_value = True
+        apps = Mock()
+        apps.resolve.side_effect = lambda process: (
+            {'id': 'steam:1086940', 'name': "Baldur's Gate 3",
+             'steam_id': '1086940'}
+            if process is game else
+            {'id': 'executable:/steam/gameoverlayui', 'name': 'gameoverlayui'}
+        )
+        identity = DbusInhibitorIdentity(
+            FakeIdentityBus(), fake_dbus(), resolver=resolver, app_resolver=apps)
+
+        for sender, path, powerdevil_app, serial, cookie in (
+                (':1.14896',
+                 '/org/freedesktop/portal/desktop/request/1_14896/game',
+                 '', 12, 19),
+                (':1.14897',
+                 '/org/freedesktop/portal/desktop/request/1_14897/overlay',
+                 'steam', 13, 20)):
+            identity._message(None, FakeDbusMessage(
+                METHOD_CALL, 'org.freedesktop.portal.Inhibit', 'Inhibit',
+                ['', 8, {'reason': 'Playing a game'}], sender=sender,
+                destination='org.freedesktop.portal.Desktop', serial=10))
+            identity._message(None, FakeDbusMessage(
+                METHOD_CALL, 'org.freedesktop.impl.portal.Inhibit', 'Inhibit',
+                [path, '', '', 8, {'reason': 'Playing a game'}],
+                sender=':1.portal',
+                destination='org.freedesktop.impl.portal.desktop.kde', serial=11))
+            identity._message(None, FakeDbusMessage(
+                METHOD_CALL, 'org.kde.Solid.PowerManagement.PolicyAgent',
+                'AddInhibition', [4, powerdevil_app, 'Playing a game'],
+                sender=':1.backend',
+                destination='org.kde.Solid.PowerManagement.PolicyAgent',
+                serial=serial))
+            identity._message(None, FakeDbusMessage(
+                METHOD_RETURN, args=[cookie], destination=':1.backend',
+                reply_serial=serial, sender=':1.powerdevil'))
+
+        rows = identity.apply([
+            {'kind': 'idle', 'app': '', 'reason': 'Playing a game',
+             'mode': 'block', 'cookie': 3},
+            {'kind': 'idle', 'app': 'steam', 'reason': 'Playing a game',
+             'mode': 'block', 'cookie': 3},
+        ])
+        self.assertEqual(rows[0]['app'], 'steam:1086940')
+        self.assertEqual(rows[1]['app'], 'steam')
+        self.assertEqual(
+            [app['id'] for app in identity.active_apps(rows)], ['steam:1086940'])
+
+        identity._message(None, FakeDbusMessage(
+            SIGNAL, 'org.freedesktop.portal.Request', 'Closed',
+            path='/org/freedesktop/portal/desktop/request/1_14897/overlay'))
+        rows = identity.apply([
+            {'kind': 'idle', 'app': '', 'reason': 'Playing a game',
+             'mode': 'block', 'cookie': 3},
+            {'kind': 'idle', 'app': 'steam', 'reason': 'Playing a game',
+             'mode': 'block', 'cookie': 3},
+        ])
+        self.assertEqual(rows[0]['app'], 'steam:1086940')
+
     def test_monitoring_uses_a_dedicated_consume_only_connection(self):
         normal = FakeIdentityBus()
         monitor = FakeMonitorBus()

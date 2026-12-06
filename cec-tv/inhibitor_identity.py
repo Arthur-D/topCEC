@@ -524,6 +524,17 @@ class DbusInhibitorIdentity:
             if not mapping[oldest[1]]:
                 mapping.pop(oldest[1], None)
 
+    def _append_cookie(self, cookie, request):
+        self.cookies.setdefault(cookie, []).append(request)
+        while sum(len(values) for values in self.cookies.values()) > MAX_COOKIE_RECORDS:
+            oldest = min(
+                ((value[0].get('created', 0), key)
+                 for key, value in self.cookies.items() if value),
+                default=(0, cookie))
+            self.cookies[oldest[1]].pop(0)
+            if not self.cookies[oldest[1]]:
+                self.cookies.pop(oldest[1], None)
+
     def _original_portal(self, message, args):
         if len(args) < 3:
             return
@@ -624,6 +635,8 @@ class DbusInhibitorIdentity:
             self.pending_requests.pop(sender, None)
         self.calls[(sender, self._number(message.get_serial()))] = {
             **request, 'time': self.clock(),
+            'powerdevil_app': str(args[1] or ''),
+            'powerdevil_requester': sender,
             'powerdevil_owner': self._owner(message.get_destination()),
         }
         if len(self.calls) > MAX_CONNECTION_RECORDS:
@@ -638,21 +651,29 @@ class DbusInhibitorIdentity:
         cookie = self._number(args[0])
         if cookie is None:
             return
-        self.cookies[cookie] = {**request, 'last_seen': None,
-                                'created': self.clock()}
-        if len(self.cookies) > MAX_COOKIE_RECORDS:
-            self.cookies.pop(next(iter(self.cookies)))
+        self._append_cookie(cookie, {
+            **request, 'last_seen': None, 'created': self.clock(),
+        })
         identity = request['identity']
         self._diagnostic(
             'Inhibitor identity resolved: '
             + identity['name'] + '; source: ' + request['source'],
             ('resolved', cookie, identity['id']))
 
-    def _release(self, args):
+    def _release(self, message, args):
         if not args:
             return
         cookie = self._number(args[0])
-        self.cookies.pop(cookie, None)
+        requester = str(message.get_sender() or '')
+        requests = self.cookies.get(cookie, [])
+        remaining = [
+            request for request in requests
+            if request.get('powerdevil_requester') != requester
+        ]
+        if remaining:
+            self.cookies[cookie] = remaining
+        else:
+            self.cookies.pop(cookie, None)
 
     def _name_owner_changed(self, args):
         if len(args) != 3:
@@ -677,15 +698,19 @@ class DbusInhibitorIdentity:
             for key in [key for key in self.calls if key[0] == old]:
                 self.calls.pop(key, None)
             for cookie, request in list(self.cookies.items()):
-                if (request.get('sender') == old
-                        or request.get('portal_owner') == old):
+                remaining = [
+                    entry for entry in request
+                    if entry.get('sender') != old
+                    and entry.get('portal_owner') != old
+                    and not (
+                        old
+                        and entry.get('powerdevil_owner') == old
+                    )
+                ]
+                if remaining:
+                    self.cookies[cookie] = remaining
+                else:
                     self.cookies.pop(cookie, None)
-            # PowerDevil owns all active cookies.  Any owner replacement invalidates
-            # their identity until a fresh, observed request creates a new cookie.
-            if old and any(
-                    str(cookie.get('powerdevil_owner') or '') == old
-                    for cookie in self.cookies.values()):
-                self.cookies.clear()
 
     def _closed_request(self, message):
         path = str(message.get_path() or '')
@@ -693,8 +718,14 @@ class DbusInhibitorIdentity:
             rows[:] = [row for row in rows if row.get('path') != path]
             if not rows:
                 self.pending_requests.pop(owner, None)
-        for cookie, request in list(self.cookies.items()):
-            if request.get('path') == path:
+        for cookie, requests in list(self.cookies.items()):
+            remaining = [
+                request for request in requests
+                if request.get('path') != path
+            ]
+            if remaining:
+                self.cookies[cookie] = remaining
+            else:
                 self.cookies.pop(cookie, None)
 
     def _message(self, _connection, message):
@@ -717,7 +748,7 @@ class DbusInhibitorIdentity:
                 self._add_inhibition(message, args)
             elif (interface == POWERDEVIL_INTERFACE
                   and member == 'ReleaseInhibition'):
-                self._release(args)
+                self._release(message, args)
         elif message_type in (
                 lowlevel.MESSAGE_TYPE_METHOD_RETURN, lowlevel.MESSAGE_TYPE_ERROR):
             self._method_reply(message, args if
@@ -746,27 +777,55 @@ class DbusInhibitorIdentity:
         for key, request in list(self.calls.items()):
             if now - request.get('time', now) > REQUEST_LIFETIME:
                 self.calls.pop(key, None)
-        for cookie, request in list(self.cookies.items()):
-            seen = request.get('last_seen')
-            if seen is not None and now - seen > COOKIE_LIFETIME:
-                self.cookies.pop(cookie, None)
-            elif seen is None and now - request.get('created', now) > COOKIE_LIFETIME:
+        for cookie, requests in list(self.cookies.items()):
+            remaining = [
+                request for request in requests
+                if not (
+                    request.get('last_seen') is not None
+                    and now - request['last_seen'] > COOKIE_LIFETIME
+                ) and not (
+                    request.get('last_seen') is None
+                    and now - request.get('created', now) > COOKIE_LIFETIME
+                )
+            ]
+            if remaining:
+                self.cookies[cookie] = remaining
+            else:
                 self.cookies.pop(cookie, None)
 
     def apply(self, rows, installed_apps=()):
         self.apps.set_installed_apps(installed_apps)
         now = self.clock()
-        active_cookies = set()
+        active_requests = set()
         result = []
         for row in rows:
             if not isinstance(row, dict):
                 result.append(row)
                 continue
             cookie = self._number(row.get('cookie'))
-            identity_request = self.cookies.get(cookie)
-            if cookie is not None and identity_request is not None:
-                active_cookies.add(cookie)
-                identity_request['last_seen'] = now
+            app = str(row.get('app') or '')
+            def matching(request):
+                return (
+                    request.get('kind') == row.get('kind')
+                    and request.get('reason') == row.get('reason')
+                    and request.get('powerdevil_app', '') == app
+                )
+
+            matches = [
+                request for request in self.cookies.get(cookie, [])
+                if matching(request)
+            ]
+            if not matches:
+                matches = [
+                    request for requests in self.cookies.values()
+                    for request in requests
+                    if matching(request)
+                ]
+            for request in matches:
+                request['last_seen'] = now
+                active_requests.add(id(request))
+            identity_request = matches[0] if len(matches) == 1 else None
+            if identity_request is not None:
                 identity = identity_request['identity']
                 # Re-evaluate against newly discovered desktop entries, but never
                 # discard the identity captured before the process disconnected.
@@ -787,13 +846,23 @@ class DbusInhibitorIdentity:
                     }
             elif isinstance(row.get('app'), str) and not row['app'].strip():
                 reason = row.get('reason') or 'Unspecified reason'
+                detail = (
+                    'multiple matching requests' if matches
+                    else 'original request not observed'
+                )
                 self._diagnostic(
                     'Inhibitor identity unresolved: ' + reason
-                    + '; original request not observed; using fallback policy',
+                    + '; ' + detail + '; using fallback policy',
                     ('unmatched', cookie, reason))
             result.append(row)
-        for cookie, request in list(self.cookies.items()):
-            if request.get('last_seen') is not None and cookie not in active_cookies:
+        for cookie, requests in list(self.cookies.items()):
+            remaining = [
+                request for request in requests
+                if request.get('last_seen') is None or id(request) in active_requests
+            ]
+            if remaining:
+                self.cookies[cookie] = remaining
+            else:
                 self.cookies.pop(cookie, None)
         self.prune(now)
         return result
