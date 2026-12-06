@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -euo pipefail
 
+SOURCE_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 HOME_DIR="${TOPCEC_HOME:-$HOME}"
 APP_DIR="${TOPCEC_APP_DIR:-$HOME_DIR/.local/share/topcec}"
 BIN_DIR="${TOPCEC_BIN_DIR:-$HOME_DIR/.local/bin}"
@@ -54,10 +55,22 @@ done
 rm -f -- "$APP_DIR/firefox-extension/manifest.json" \
     "$APP_DIR/firefox-extension/background.js" "$APP_DIR/firefox-extension/video.js"
 rm -f -- "$APP_DIR/topcec-firefox-media.zip"
-rm -f -- "$APP_DIR/chromium-extension/manifest.json" \
-    "$APP_DIR/chromium-extension/background.js" "$APP_DIR/chromium-extension/video.js" \
-    "$APP_DIR/chromium-extension/video-main.js" \
-    "$APP_DIR/packaging/setup-chromium-extension.py"
+if [[ -f "$APP_DIR/chromium-extension/manifest.json" ]]; then
+    CHROMIUM_EXTENSION_FILES="$(
+        python3 "$SOURCE_DIR/packaging/chromium_extension_manifest.py" \
+            "$APP_DIR/chromium-extension/manifest.json"
+    )"
+    while IFS= read -r file; do
+        rm -f -- "$file"
+        directory="${file%/*}"
+        while [[ "$directory" != "$APP_DIR/chromium-extension" ]]; do
+            rmdir -- "$directory" 2>/dev/null || break
+            directory="${directory%/*}"
+        done
+    done <<< "$CHROMIUM_EXTENSION_FILES"
+fi
+rm -f -- "$APP_DIR/packaging/setup-chromium-extension.py" \
+    "$APP_DIR/packaging/chromium_extension_manifest.py"
 rmdir -- "$APP_DIR/chromium-extension" "$APP_DIR/packaging" 2>/dev/null || true
 rmdir -- "$APP_DIR/firefox-extension" 2>/dev/null || true
 if rmdir -- "$APP_DIR/cec-tv" 2>/dev/null; then

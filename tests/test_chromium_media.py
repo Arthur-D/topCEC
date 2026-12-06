@@ -12,6 +12,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'cec-tv'))
+sys.path.insert(0, str(ROOT / 'packaging'))
+from chromium_extension_manifest import extension_files
 from chromium_media import BROWSERS, ChromiumMedia
 from configuration import SCHEMA_VERSION, validate_config
 
@@ -153,7 +155,13 @@ class ChromiumMediaChecks(unittest.TestCase):
                 extension = home / (
                     '.var/app/org.chromium.Chromium/data/topcec/extension'
                     if mode else '.local/share/topcec/browsers/chromium/extension')
-                self.assertTrue((extension / 'video-main.js').is_file())
+                expected = extension_files(ROOT / 'chromium-extension/manifest.json')
+                self.assertSetEqual(
+                    {str(path.relative_to(extension)) for path in extension.rglob('*')
+                     if path.is_file()},
+                    set(expected))
+                for name in expected:
+                    self.assertTrue((extension / name).is_file())
                 subprocess.run(command + ['--extension-id', 'a' * 32], env=env,
                                check=True, capture_output=True, text=True)
                 config = (home / '.var/app/org.chromium.Chromium/config'
