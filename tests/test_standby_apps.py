@@ -274,6 +274,9 @@ class StandbyAppsChecks(unittest.TestCase):
                 (':1.14896',
                  '/org/freedesktop/portal/desktop/request/1_14896/game',
                  '', 12, 19),
+                (':1.14896',
+                 '/org/freedesktop/portal/desktop/request/1_14896/game-duplicate',
+                 '', 14, 21),
                 (':1.14897',
                  '/org/freedesktop/portal/desktop/request/1_14897/overlay',
                  'steam', 13, 20)):
@@ -307,9 +310,40 @@ class StandbyAppsChecks(unittest.TestCase):
         self.assertEqual(
             [app['id'] for app in identity.active_apps(rows)], ['steam:1086940'])
 
+        for message in (
+                FakeDbusMessage(
+                    METHOD_CALL, 'org.freedesktop.portal.Inhibit', 'Inhibit',
+                    ['', 8, {'reason': 'Playing a game'}], sender=':1.14897',
+                    destination='org.freedesktop.portal.Desktop', serial=10),
+                FakeDbusMessage(
+                    METHOD_CALL, 'org.freedesktop.impl.portal.Inhibit', 'Inhibit',
+                    ['/org/freedesktop/portal/desktop/request/1_14897/overlay-empty',
+                     '', '', 8, {'reason': 'Playing a game'}],
+                    sender=':1.portal',
+                    destination='org.freedesktop.impl.portal.desktop.kde', serial=11),
+                FakeDbusMessage(
+                    METHOD_CALL, 'org.kde.Solid.PowerManagement.PolicyAgent',
+                    'AddInhibition', [4, '', 'Playing a game'],
+                    sender=':1.backend',
+                    destination='org.kde.Solid.PowerManagement.PolicyAgent',
+                    serial=15),
+                FakeDbusMessage(
+                    METHOD_RETURN, args=[22], destination=':1.backend',
+                    reply_serial=15, sender=':1.powerdevil')):
+            identity._message(None, message)
+        rows = identity.apply([{
+            'kind': 'idle', 'app': '', 'reason': 'Playing a game',
+            'mode': 'block', 'cookie': 3,
+        }])
+        self.assertEqual(rows[0]['app'], '')
+        self.assertEqual(identity.active_apps(rows), [])
+
         identity._message(None, FakeDbusMessage(
             SIGNAL, 'org.freedesktop.portal.Request', 'Closed',
             path='/org/freedesktop/portal/desktop/request/1_14897/overlay'))
+        identity._message(None, FakeDbusMessage(
+            SIGNAL, 'org.freedesktop.portal.Request', 'Closed',
+            path='/org/freedesktop/portal/desktop/request/1_14897/overlay-empty'))
         rows = identity.apply([
             {'kind': 'idle', 'app': '', 'reason': 'Playing a game',
              'mode': 'block', 'cookie': 3},
