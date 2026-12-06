@@ -827,6 +827,7 @@ Kirigami.ApplicationWindow {
     function appChoices() {
         let installedApps = topcec.installedApps
         let installedById = new Map(installedApps.map(app => [app.id, app]))
+        let activeInhibitorIds = new Set(topcec.activeInhibitorApps)
         let installedBrowserIds = new Set(installedApps.map(app => browserForApp(app)?.id)
             .filter(Boolean))
         let firefox = installedApps.find(app => isFirefoxApp(app.id)) || null
@@ -856,7 +857,7 @@ Kirigami.ApplicationWindow {
         }
         let query = appSearch.text.trim().toLowerCase()
         if (!showAllApps.checked) {
-            for (let id of topcec.activeInhibitorApps) {
+            for (let id of activeInhibitorIds) {
                 if (!apps.some(app => app.id === id)) {
                     let installed = installedApps.find(app => app.id === id)
                     let app = installed || {id: id, name: id}
@@ -867,6 +868,10 @@ Kirigami.ApplicationWindow {
         }
         let grouped = []
         for (let app of apps) {
+            // A saved fallback policy describes an unnamed request, not an installed app.
+            if ((app.fallback || app.id.startsWith("topcec-inhibition-v1:"))
+                    && !activeInhibitorIds.has(app.id))
+                continue
             let browser = browserForApp(app)
             let browserId = app.browserId || browser?.id || ""
             let firefoxMatch = isFirefoxApp(app.id)
@@ -898,7 +903,7 @@ Kirigami.ApplicationWindow {
                           inhibitionReason: app.inhibition_reason || ""})
         }
         return grouped.filter(app => !query || ((showAllApps.checked
-            || app.groupIds.some(id => topcec.activeInhibitorApps.includes(id)))
+            || app.groupIds.some(id => activeInhibitorIds.has(id)))
             && (app.name + " " + app.groupIds.join(" ")).toLowerCase().includes(query)))
             .sort((a, b) => a.name.localeCompare(b.name))
     }

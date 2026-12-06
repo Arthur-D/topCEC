@@ -2642,6 +2642,26 @@ class GuiChecks(unittest.TestCase):
         values = json.loads(QQmlExpression(
             engine.rootContext(), window, 'JSON.stringify(settingsValues())').evaluate()[0])
         self.assertEqual(values['forceInhibitionApps'], [policy_id])
+        resolved = {'id': 'steam:1086940', 'name': "Baldur's Gate 3",
+                    'inhibition_reason': 'Playing a game'}
+        steam = {'id': 'steam.desktop', 'name': 'Steam',
+                 'inhibition_reason': 'Playing a game'}
+        backend._service_data['observed_apps'] = [fallback_app, resolved, steam]
+        backend._service_data['active_inhibitor_apps'] = [resolved, steam]
+        backend.changed.emit()
+        app.processEvents()
+        self.assertEqual(app_list.property('count'), 2)
+        window.findChild(QObject, 'showAllApps').setProperty('checked', True)
+        app.processEvents()
+        self.assertEqual(app_list.property('count'), 2)
+        values = json.loads(QQmlExpression(
+            engine.rootContext(), window, 'JSON.stringify(settingsValues())').evaluate()[0])
+        self.assertEqual(values['forceInhibitionApps'], [policy_id])
+
+        backend._service_data['active_inhibitor_apps'].append(fallback_app)
+        backend.changed.emit()
+        app.processEvents()
+        self.assertEqual(app_list.property('count'), 3)
         engine.deleteLater()
 
     def test_resolved_inhibitor_displays_name_reason_and_icon(self):
