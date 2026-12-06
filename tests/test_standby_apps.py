@@ -90,14 +90,10 @@ class FakeIdentityBus:
             'org.freedesktop.ScreenSaver': ':1.screensaver',
             'org.kde.Solid.PowerManagement.PolicyAgent': ':1.powerdevil',
         }
-        self.rules = []
         self.filter = None
 
     def add_message_filter(self, callback):
         self.filter = callback
-
-    def add_match_string(self, rule):
-        self.rules.append(rule)
 
     def call_blocking(self, service, path, interface, method, signature, args, **kwargs):
         if method == 'GetNameOwner':
@@ -107,14 +103,50 @@ class FakeIdentityBus:
         raise RuntimeError('Unexpected D-Bus call: ' + method)
 
 
-def fake_dbus():
+class FakeMonitorBus:
+    def __init__(self, denied=False):
+        self.denied = denied
+        self.exit_on_disconnect = True
+        self.disconnection_callback = None
+        self.filter = None
+        self.monitor_calls = []
+        self.setup_filter_result = None
+
+    def set_exit_on_disconnect(self, value):
+        self.exit_on_disconnect = value
+
+    def call_on_disconnection(self, callback):
+        self.disconnection_callback = callback
+
+    def add_message_filter(self, callback):
+        self.filter = callback
+
+    def call_blocking(self, service, path, interface, method, signature, args, **kwargs):
+        if self.denied:
+            raise RuntimeError('AccessDenied')
+        if self.filter:
+            self.setup_filter_result = self.filter(
+                self, FakeDbusMessage(METHOD_RETURN, args=[None]))
+        self.monitor_calls.append(
+            (service, path, interface, method, signature, args, kwargs))
+
+    def lose_connection(self):
+        if self.disconnection_callback:
+            self.disconnection_callback(self)
+
+
+def fake_dbus(monitor=None):
+    monitor = monitor or FakeMonitorBus()
     return SimpleNamespace(
+        SessionBus=Mock(return_value=monitor),
         DBusException=RuntimeError,
         lowlevel=SimpleNamespace(
             MESSAGE_TYPE_METHOD_CALL=METHOD_CALL,
             MESSAGE_TYPE_METHOD_RETURN=METHOD_RETURN,
             MESSAGE_TYPE_ERROR=ERROR,
-            MESSAGE_TYPE_SIGNAL=SIGNAL))
+            MESSAGE_TYPE_SIGNAL=SIGNAL,
+            HANDLER_RESULT_HANDLED=0,
+            HANDLER_RESULT_NOT_YET_HANDLED=1))
 
 
 class StandbyAppsChecks(unittest.TestCase):
@@ -213,6 +245,41 @@ class StandbyAppsChecks(unittest.TestCase):
             blocker = matching_inhibitions(
                 rows, ['steam.desktop'], policies, windows, True, 'TV')
             self.assertEqual([item['app'] for item in blocker], ["Baldur's Gate 3"])
+
+    def test_monitoring_uses_a_dedicated_consume_only_connection(self):
+        normal = FakeIdentityBus()
+        monitor = FakeMonitorBus()
+        dbus = fake_dbus(monitor)
+        identity = DbusInhibitorIdentity(
+            normal, dbus, resolver=FakeProcessResolver(None))
+
+        self.assertTrue(identity.available)
+        self.assertIs(identity.monitor_bus, monitor)
+        dbus.SessionBus.assert_called_once_with(private=True)
+        self.assertFalse(monitor.exit_on_disconnect)
+        self.assertEqual(monitor.setup_filter_result, 1)
+        self.assertFalse(hasattr(normal, 'rules'))
+        self.assertIsNone(normal.filter)
+        self.assertEqual(monitor.filter, identity._message)
+        self.assertEqual(len(monitor.monitor_calls), 1)
+        service, path, interface, method, signature, args, _kwargs = (
+            monitor.monitor_calls[0])
+        self.assertEqual(
+            (service, path, interface, method, signature),
+            ('org.freedesktop.DBus', '/org/freedesktop/DBus',
+             'org.freedesktop.DBus.Monitoring', 'BecomeMonitor', 'asu'))
+        rules, flags = args
+        self.assertEqual(flags, 0)
+        self.assertTrue(rules)
+        self.assertFalse(any('eavesdrop' in rule for rule in rules))
+        self.assertTrue(any(
+            "type='method_call'" in rule and "member='AddInhibition'" in rule
+            for rule in rules))
+        self.assertTrue(any(
+            "type='method_return'" in rule
+            and "org.kde.Solid.PowerManagement.PolicyAgent" in rule
+            for rule in rules))
+        self.assertEqual(identity._message(None, self.portal_messages()[0]), 0)
 
     def test_call_reply_serial_and_cookie_are_required_for_correlation(self):
         process = {
@@ -320,11 +387,8 @@ class StandbyAppsChecks(unittest.TestCase):
         self.assertNotIn(':1.14896', identity.original_requests)
 
     def test_monitoring_failure_and_powerdevil_restart_degrade_to_fallback(self):
-        class DeniedBus(FakeIdentityBus):
-            def add_match_string(self, rule):
-                raise RuntimeError('AccessDenied')
-
-        identity = DbusInhibitorIdentity(DeniedBus(), fake_dbus())
+        identity = DbusInhibitorIdentity(
+            FakeIdentityBus(), fake_dbus(FakeMonitorBus(denied=True)))
         self.assertFalse(identity.available)
         self.assertIn('using fallback policy', identity.drain_diagnostics()[0])
         request = {'kind': 'idle', 'app': '', 'reason': 'Playing a game',
@@ -345,6 +409,21 @@ class StandbyAppsChecks(unittest.TestCase):
             ['org.kde.Solid.PowerManagement.PolicyAgent',
              ':1.powerdevil', ':1.restarted']))
         self.assertEqual(identity.cookies, {})
+
+    def test_monitor_disconnect_does_not_interrupt_normal_inhibitor_polling(self):
+        monitor = FakeMonitorBus()
+        identity = DbusInhibitorIdentity(
+            FakeIdentityBus(), fake_dbus(monitor),
+            resolver=FakeProcessResolver(None))
+
+        monitor.lose_connection()
+
+        self.assertFalse(identity.available)
+        self.assertIn('disconnected', identity.error)
+        self.assertIn('using fallback policy', identity.drain_diagnostics()[0])
+        request = {'kind': 'idle', 'app': '', 'reason': 'Playing a game',
+                   'mode': 'block', 'cookie': 71}
+        self.assertIsNotNone(fallback_inhibition_id(identity.apply([request])[0]))
 
     def test_process_identity_checks_start_time_and_handles_missing_metadata(self):
         with tempfile.TemporaryDirectory() as directory:
