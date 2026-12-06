@@ -824,7 +824,20 @@ class DbusInhibitorIdentity:
             for request in matches:
                 request['last_seen'] = now
                 active_requests.add(id(request))
-            identity_request = matches[0] if len(matches) == 1 else None
+            matching_identity_ids = []
+            for request in matches:
+                identity = request.get('identity') if isinstance(request, dict) else None
+                if not isinstance(identity, dict) or not isinstance(identity.get('id'), str):
+                    matching_identity_ids.append(None)
+                else:
+                    matching_identity_ids.append(identity['id'])
+            identity_request = (
+                matches[0]
+                if matches
+                and None not in matching_identity_ids
+                and len(set(matching_identity_ids)) == 1
+                else None
+            )
             if identity_request is not None:
                 identity = identity_request['identity']
                 # Re-evaluate against newly discovered desktop entries, but never
