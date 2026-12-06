@@ -164,9 +164,16 @@ class UserPackagingChecks(unittest.TestCase):
             self.assertIn('systemctl --user restart topcec.service', installation.stdout)
             self.assertEqual(systemctl_log.read_text(), '--user daemon-reload\n')
 
-            for name in ('monitor.py', 'start.py', 'topcec_gui.py',
-                         'activity.js', 'firefox.js', 'topcec.qml', 'equipment.py',
-                         'display_connection.py'):
+            runtime_payload = {
+                path.name for path in (ROOT / 'cec-tv').iterdir()
+                if path.is_file() and path.suffix in ('.py', '.js', '.qml')
+            }
+            installed_payload = {
+                path.name for path in (app_dir / 'cec-tv').iterdir()
+                if path.is_file() and path.suffix in ('.py', '.js', '.qml')
+            }
+            self.assertSetEqual(installed_payload, runtime_payload)
+            for name in runtime_payload:
                 self.assertTrue((app_dir / 'cec-tv' / name).is_file())
             self.assertTrue(os.access(app_dir / 'cec-tv/start.py', os.X_OK))
             self.assertIn('%h/.local/share/topcec/cec-tv/start.py',
@@ -192,7 +199,9 @@ class UserPackagingChecks(unittest.TestCase):
             self.assertEqual(custom_file.read_text(encoding='utf-8'), 'keep')
             self.assertFalse((bin_dir / 'topcec-gui').exists())
             self.assertFalse((unit_dir / 'topcec.service').exists())
-            self.assertFalse((app_dir / 'cec-tv/equipment.py').exists())
+            for name in runtime_payload:
+                with self.subTest(uninstalled=name):
+                    self.assertFalse((app_dir / 'cec-tv' / name).exists())
             self.assertFalse(icon_path.exists())
             self.assertFalse(desktop_path.exists())
             self.assertFalse(native_manifest.exists())
@@ -204,6 +213,11 @@ class UserPackagingChecks(unittest.TestCase):
     def test_rpm_spec_limits_payload_to_gpl_topcec_files(self):
         spec = (ROOT / 'packaging/topcec.spec').read_text(encoding='utf-8')
         builder = (ROOT / 'packaging/build-rpm.sh').read_text(encoding='utf-8')
+        rpm_install, rpm_files = spec.split('%files', 1)
+        runtime_payload = {
+            path.name for path in (ROOT / 'cec-tv').iterdir()
+            if path.is_file() and path.suffix in ('.py', '.js', '.qml')
+        }
         self.assertFalse((ROOT / 'cec-tv/topcec-kargs-helper.py').exists())
         self.assertFalse((ROOT / 'packaging/net.local.topcec.kargs.policy').exists())
         self.assertIn('License:        GPL-3.0-or-later', spec)
@@ -211,6 +225,10 @@ class UserPackagingChecks(unittest.TestCase):
         self.assertIn('%{_topcec_appdir}/cec-tv/monitor.py', spec)
         self.assertIn('%{_topcec_appdir}/cec-tv/equipment.py', spec)
         self.assertIn('%{_topcec_appdir}/cec-tv/display_connection.py', spec)
+        for name in runtime_payload:
+            with self.subTest(rpm_payload=name):
+                self.assertIn('cec-tv/' + name, rpm_install)
+                self.assertIn('/cec-tv/' + name, rpm_files)
         for source_glob in ('*.py', '*.js', '*.qml', '*.svg'):
             self.assertIn('/cec-tv/' + source_glob, builder)
         self.assertNotIn('topcec-kargs-helper', spec + builder)
