@@ -36,6 +36,8 @@ for file in manifest.json background.js video.js; do
     install -m 0644 "$SOURCE_DIR/chromium-extension/$file" \
         "$ARCHIVE_ROOT/chromium-extension/$file"
 done
+install -m 0644 "$SOURCE_DIR/chromium-extension/video-main.js" \
+    "$ARCHIVE_ROOT/chromium-extension/video-main.js"
 
 tar -C "$WORK_DIR" -czf "$WORK_DIR/SOURCES/topcec-$VERSION.tar.gz" \
     "topcec-$VERSION"
