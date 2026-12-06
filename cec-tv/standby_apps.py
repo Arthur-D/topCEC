@@ -80,8 +80,7 @@ def fallback_inhibition_name(policy_id):
     details = fallback_inhibition_details(policy_id)
     if details is None:
         return None
-    reason = details['reason'].strip() or 'Unspecified reason'
-    return 'Unknown application — ' + reason
+    return 'Unknown application'
 
 
 def fallback_policy_apps(policy_ids):

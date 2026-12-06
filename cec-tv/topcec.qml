@@ -889,7 +889,8 @@ Kirigami.ApplicationWindow {
             let primary = browserId ? browserApp(browserId) : (firefoxMatch ? firefox : null)
             grouped.push({id: primary?.id || app.id,
                           name: browserId ? chromiumBrowsers.find(item => item.id === browserId).name
-                              : (firefoxMatch ? primary.name : app.name),
+                              : (firefoxMatch ? primary.name
+                                  : (app.fallback ? "Unknown application" : app.name)),
                           groupIds: [app.id], browserId: browserId,
                           isFirefox: firefoxMatch, groupKey: key,
                           icon: primary?.icon || app.icon || "application-x-executable",
@@ -978,6 +979,11 @@ Kirigami.ApplicationWindow {
                 .includes(state.state)) {
             label = "Read-only · " + label
             reason = state.capability_message || reason
+        }
+        if (reason.startsWith(label)
+                && (!reason[label.length]
+                    || " .—(:".includes(reason[label.length]))) {
+            return reason
         }
         return label + (reason ? ": " + reason : "")
     }
@@ -2043,6 +2049,7 @@ Kirigami.ApplicationWindow {
                                                 objectName: "appName:" + modelData.id
                                                 Layout.fillWidth: true
                                                 Layout.alignment: Qt.AlignTop
+                                                font.bold: true
                                                 text: modelData.name
                                             }
                                             SelectableLabel {
