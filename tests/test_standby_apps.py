@@ -552,7 +552,7 @@ class StandbyAppsChecks(unittest.TestCase):
         })
         self.assertEqual(fallback_policy_apps([policy_id]), [{
             'id': policy_id,
-            'name': 'Unknown application — Playing a game',
+            'name': 'Unknown application',
             'fallback': True,
             'inhibition_source': 'powerdevil',
             'inhibition_type': 'idle',
