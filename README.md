@@ -87,6 +87,9 @@ The script stays attached to the GUI until it exits.
 
 ## Standby settings
 
+- **Displays used for activity:** Select each display where mouse and app
+  activity should count. This is separate from **Display** connection
+  persistence, which can be configured independently for each display.
 - **Timeout:** By default, topCEC follows Plasma's AC display timeout. If it
   cannot read the setting, the fallback is five minutes. If the Plasma timeout
   is explicitly disabled, automatic standby stays disabled. You can also set
