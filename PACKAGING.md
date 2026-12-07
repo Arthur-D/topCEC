@@ -22,17 +22,45 @@ first: they can take precedence over the system copies.
 
 ## Flatpak
 
-From the source root, use installed `org.flatpak.Builder` and the user Flathub
-remote:
+From the source root, build with either a native `flatpak-builder` or installed
+`org.flatpak.Builder` and the user Flathub remote:
 
 ```sh
-flatpak run --command=flathub-build org.flatpak.Builder net.local.topcec.yml
+bash packaging/build-flatpak.sh
+repo="$(bash packaging/build-flatpak.sh --print-repo)"
 mkdir -p dist
-flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo repo dist/net.local.topcec.flatpak net.local.topcec
+flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
+  "$repo" dist/net.local.topcec.flatpak net.local.topcec
 ```
 
-With a native builder, replace the first command with
-`flatpak-builder --user --install-deps-from=flathub --force-clean --repo=repo builddir net.local.topcec.yml`.
+The builder selects native `flatpak-builder` when available. Otherwise it uses
+the `flathub-build` command from `org.flatpak.Builder`, which installs missing
+dependencies into the host user's Flathub installation. That wrapper accepts
+only its fixed `repo`/`builddir` layout plus appended arguments, so the builder
+runs it from an external work directory. The Flatpak run keeps that work
+directory and the source checkout explicitly available while removing the
+wrapper's broad inherited host-filesystem override. The absolute manifest path
+keeps source paths such as `packaging/flatpak/pyside.yml` relative to the
+manifest, not to the external work directory.
+
+By default, Flatpak state, `builddir`, and the generated OSTree repository live
+under `${XDG_CACHE_HOME:-$HOME/.cache}/topcec/flatpak/`. A SHA-256 identifier
+derived from the canonical checkout path gives each source checkout separate
+directories while preserving incremental state across updates. Set
+`TOPCEC_FLATPAK_BUILD_DIR` to an absolute base path to relocate that cache:
+
+```sh
+TOPCEC_FLATPAK_BUILD_DIR="$HOME/builds/topcec-flatpak" \
+  bash packaging/build-flatpak.sh
+```
+
+The same override is used by `update-user.sh`. Relative paths, locations
+within or containing the source checkout, and symlinked artifact directories
+are rejected before the build. In particular, `--force-clean` is applied only
+to the checkout-specific external `builddir`. Existing checkout-local
+`repo`, `builddir`, and `.flatpak-builder` data is not deleted or migrated;
+the legacy ignore rules remain for existing users.
+
 The manifest builds pinned PySide6 against the KDE 6.11 SDK using LLVM 22.
 Keep the Qt, PySide/Shiboken and SDK versions compatible when updating it.
 If distributing a Flatpak binary, provide the exact topCEC source and the
@@ -47,11 +75,12 @@ flatpak run net.local.topcec
 ```
 
 For a clean Git checkout with an upstream branch, `bash packaging/update-user.sh`
-pulls with `--ff-only`, reinstalls and restarts the user host service, then
-builds, installs and launches the Flatpak. A failed GUI build can leave the host
-at the newer version. Run on the desktop host, or in Toolbx with `host-spawn`.
-For a tagged source archive, reinstall from the new archive instead of using
-the Git updater.
+pulls with merge enabled but without rebasing or autostashing
+(`--no-rebase --ff --no-edit --no-autostash`), reinstalls and restarts the user
+host service, then builds, installs and launches the Flatpak. A failed GUI build
+can leave the host at the newer version. Run on the desktop host, or in Toolbx
+with `host-spawn`. For a tagged source archive, reinstall from the new archive
+instead of using the Git updater.
 
 ## Persistent display connector setting
 

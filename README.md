@@ -51,8 +51,11 @@ buttons only preview manual GUI actions; they do not pause background standby.
 At startup and after replacing the selected adapter, the host reads the TV's
 current CEC power status without changing it.
 
-You can also [build the optional Flatpak GUI](PACKAGING.md#flatpak). Start the
-host first, then install and open the GUI:
+You can also [build the optional Flatpak GUI](PACKAGING.md#flatpak). The build
+state and OSTree repository stay outside the checkout under
+`${XDG_CACHE_HOME:-$HOME/.cache}/topcec/flatpak/` (isolated per checkout).
+Build the bundle with `bash packaging/build-flatpak.sh` and the commands in
+that guide. Start the host first, then install and open the GUI:
 
 ```sh
 flatpak install --user ./net.local.topcec.flatpak
@@ -79,8 +82,10 @@ before installation. Merge the upstream branch manually and rerun the updater.
 It uses native
 `flatpak-builder` when available, otherwise `flathub-build` from the
 `org.flatpak.Builder` Flatpak, and downloads missing build dependencies from
-the host user's Flathub remote. It installs the built app through the host's
-Flatpak command. From Toolbx it forwards
+the host user's Flathub remote. Set `TOPCEC_FLATPAK_BUILD_DIR` to an absolute
+path to use a different artifact base; checkout-specific subdirectories remain
+isolated. It installs the built app from the external OSTree repository through
+the host's Flatpak command. From Toolbx it forwards
 to the desktop host using `host-spawn`. A failed step stops the update; if the
 Flatpak build fails, the host service has already been updated. After a successful
 build it closes any running topCEC Flatpak and launches the installed version.
