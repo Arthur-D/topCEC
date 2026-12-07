@@ -1036,7 +1036,9 @@ class GuiChecks(unittest.TestCase):
         QTest.qWait(50)
         self.assertEqual(grid.property('columns'), 1)
         self.assertGreater(activity.y(), display.y())
-        self.assertTrue(window.findChild(QObject, 'configureEquipmentButton').property('visible'))
+        self.assertIsNone(window.findChild(QObject, 'configureEquipmentButton'))
+        self.assertIsNotNone(window.findChild(QObject, 'displaySummary'))
+        self.assertTrue(window.findChild(QObject, 'adapterSummary').property('visible'))
         self.assertTrue(window.findChild(QObject, 'configureInputButton').property('visible'))
         self.assertEqual(window.findChild(QObject, 'standbyNavigation').property('text'), 'Standby')
         engine.deleteLater()
@@ -1248,7 +1250,7 @@ class GuiChecks(unittest.TestCase):
         self.assertEqual(window.findChild(QObject, 'settingsSaveStatus').property('text'),
                          'All changes saved.')
 
-        QMetaObject.invokeMethod(window.findChild(QObject, 'configureEquipmentButton'), 'clicked')
+        QMetaObject.invokeMethod(window.findChild(QObject, 'adapterSummary'), 'clicked')
         app.processEvents()
         self.assertEqual(window.property('currentSection'), 1)
         self.assertTrue(equipment.property('visible'))

@@ -1406,7 +1406,7 @@ Kirigami.ApplicationWindow {
                                 FullWidthFrame {
                                     padding: 0
                                     Layout.fillWidth: true
-                                    FormCard.FormTextDelegate {
+                                    CopyableFormButton {
                                         id: displaySummary
                                         objectName: "displaySummary"
                                         visible: outputField.detected
@@ -1415,16 +1415,13 @@ Kirigami.ApplicationWindow {
                                         description: root.equipmentSummary(
                                             outputField, "No display detected", "Display detection unavailable",
                                             "Choose a detected display in the Display section")
-                                        leading: Kirigami.Icon {
-                                            source: "video-display"
-                                            implicitWidth: Kirigami.Units.iconSizes.medium
-                                            implicitHeight: Kirigami.Units.iconSizes.medium
-                                        }
+                                        icon.name: "video-display"
+                                        onClicked: root.currentSection = 1
                                     }
                                     FormCard.FormDelegateSeparator {
                                         visible: displaySummary.visible && adapterSummary.visible
                                     }
-                                    FormCard.FormTextDelegate {
+                                    CopyableFormButton {
                                         id: adapterSummary
                                         objectName: "adapterSummary"
                                         text: "CEC adapter"
@@ -1432,17 +1429,7 @@ Kirigami.ApplicationWindow {
                                             adapterField, "No CEC adapter detected",
                                             "CEC adapter detection unavailable",
                                             "Choose a detected CEC adapter in the Display section")
-                                        leading: Kirigami.Icon {
-                                            source: "network-wired"
-                                            implicitWidth: Kirigami.Units.iconSizes.medium
-                                            implicitHeight: Kirigami.Units.iconSizes.medium
-                                        }
-                                    }
-                                    FormCard.FormDelegateSeparator {}
-                                    CopyableFormButton {
-                                        objectName: "configureEquipmentButton"
-                                        text: "Configure display and adapter…"
-                                        icon.name: "configure"
+                                        icon.name: "network-wired"
                                         onClicked: root.currentSection = 1
                                     }
                                 }
