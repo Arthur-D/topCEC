@@ -4,15 +4,6 @@ set -euo pipefail
 
 SOURCE_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 
-# The service and installed Flatpak belong to the desktop host, not Toolbx.
-if [[ -f /run/.containerenv || -f /.dockerenv ]]; then
-    if ! command -v host-spawn >/dev/null; then
-        printf 'Run this script on the desktop host (host-spawn is unavailable).\n' >&2
-        exit 1
-    fi
-    exec host-spawn bash "$SOURCE_DIR/packaging/update-user.sh" "$@"
-fi
-
 # shellcheck source=packaging/flatpak-paths.sh
 source "$SOURCE_DIR/packaging/flatpak-paths.sh"
 
@@ -73,5 +64,16 @@ main() {
     exec flatpak run net.local.topcec
 }
 
-# Read the whole function before git pull can replace this script.
-main "$@"
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    # The service and installed Flatpak belong to the desktop host, not Toolbx.
+    if [[ -f /run/.containerenv || -f /.dockerenv ]]; then
+        if ! command -v host-spawn >/dev/null; then
+            printf 'Run this script on the desktop host (host-spawn is unavailable).\n' >&2
+            exit 1
+        fi
+        exec host-spawn bash "$SOURCE_DIR/packaging/update-user.sh" "$@"
+    fi
+
+    # Read the whole function before git pull can replace this script.
+    main "$@"
+fi

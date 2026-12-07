@@ -232,7 +232,9 @@ class UserPackagingChecks(unittest.TestCase):
                 'printf "flatpak %s\\n" "$*" >> "$CALL_LOG"\n')
             environment = self.flatpak_environment(checkout, base, tools)
             subprocess.run(
-                ['/usr/bin/bash', str(checkout / 'packaging/update-user.sh')],
+                ['/usr/bin/bash', '-c',
+                 'source "$1"; main "${@:2}"', 'test-update-user',
+                 str(checkout / 'packaging/update-user.sh')],
                 cwd=root, env=environment, check=True, capture_output=True, text=True)
 
             checkout_hash = hashlib.sha256(str(checkout.resolve()).encode()).hexdigest()
