@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import os
 import ast
+import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -34,6 +35,222 @@ def chromium_extension_payload():
 
 
 class UserPackagingChecks(unittest.TestCase):
+    @staticmethod
+    def copy_flatpak_checkout(root, name='checkout'):
+        checkout = root / name
+        (checkout / 'packaging').mkdir(parents=True)
+        for source in (
+                'packaging/build-flatpak.sh',
+                'packaging/flatpak-paths.sh',
+                'packaging/update-user.sh'):
+            shutil.copy2(ROOT / source, checkout / source)
+        (checkout / 'net.local.topcec.yml').write_text('app-id: net.local.topcec\n')
+        (checkout / 'packaging/install-user.sh').write_text('#!/bin/sh\nexit 0\n')
+        return checkout
+
+    @staticmethod
+    def write_test_tool(directory, name, body):
+        tool = directory / name
+        tool.write_text('#!/bin/sh\nset -eu\n' + body)
+        tool.chmod(0o755)
+        return tool
+
+    @staticmethod
+    def flatpak_environment(checkout, base, tools):
+        return {
+            **os.environ,
+            'HOME': str(checkout.parent / 'home'),
+            'XDG_CACHE_HOME': str(checkout.parent / 'cache'),
+            'TOPCEC_FLATPAK_BUILD_DIR': str(base),
+            'PATH': str(tools) + os.pathsep + os.environ['PATH'],
+            'CALL_LOG': str(checkout.parent / 'calls.log'),
+        }
+
+    def test_flatpak_build_paths_are_external_customized_and_checkout_specific(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            first = self.copy_flatpak_checkout(root, 'first checkout')
+            second = self.copy_flatpak_checkout(root, 'second checkout')
+            cache_home = root / 'default cache'
+
+            base_environment = {
+                **os.environ,
+                'HOME': str(root / 'home'),
+                'XDG_CACHE_HOME': str(cache_home),
+                'TOPCEC_FLATPAK_BUILD_DIR': '',
+            }
+            default_result = subprocess.run(
+                ['/usr/bin/bash', str(first / 'packaging/build-flatpak.sh'), '--print-repo'],
+                env=base_environment, check=True, capture_output=True, text=True)
+            first_hash = hashlib.sha256(str(first.resolve()).encode()).hexdigest()
+            expected_root = cache_home / 'topcec/flatpak' / first_hash
+            self.assertEqual(default_result.stdout, f'{expected_root}/repo\n')
+            for name in ('.flatpak-builder', 'builddir', 'repo'):
+                self.assertTrue((expected_root / name).is_dir())
+
+            home_environment = {
+                key: value for key, value in base_environment.items()
+                if key != 'XDG_CACHE_HOME'
+            }
+            home_result = subprocess.run(
+                ['/usr/bin/bash', str(first / 'packaging/build-flatpak.sh'), '--print-repo'],
+                env=home_environment, check=True, capture_output=True, text=True)
+            self.assertEqual(
+                home_result.stdout,
+                f'{root / "home/.cache/topcec/flatpak" / first_hash}/repo\n')
+
+            custom_base = root / 'custom artifacts'
+            custom_environment = {
+                **base_environment,
+                'TOPCEC_FLATPAK_BUILD_DIR': str(custom_base),
+            }
+            paths = []
+            for checkout in (first, second):
+                result = subprocess.run(
+                    ['/usr/bin/bash', str(checkout / 'packaging/build-flatpak.sh'),
+                     '--print-repo'],
+                    env=custom_environment, check=True, capture_output=True, text=True)
+                paths.append(Path(result.stdout.strip()))
+            self.assertNotEqual(*paths)
+            self.assertEqual(
+                {path.parent.parent for path in paths},
+                {custom_base})
+            self.assertFalse((first / 'repo').exists())
+            self.assertFalse((first / 'builddir').exists())
+            self.assertFalse((first / '.flatpak-builder').exists())
+
+            relative_result = subprocess.run(
+                ['/usr/bin/bash', str(first / 'packaging/build-flatpak.sh'), '--print-repo'],
+                env={**custom_environment, 'TOPCEC_FLATPAK_BUILD_DIR': 'relative'},
+                capture_output=True, text=True)
+            self.assertEqual(relative_result.returncode, 2)
+            self.assertIn('must be an absolute path', relative_result.stderr)
+
+            inside_result = subprocess.run(
+                ['/usr/bin/bash', str(first / 'packaging/build-flatpak.sh'), '--print-repo'],
+                env={**custom_environment, 'TOPCEC_FLATPAK_BUILD_DIR': str(first)},
+                capture_output=True, text=True)
+            self.assertEqual(inside_result.returncode, 2)
+            self.assertIn('outside the source checkout', inside_result.stderr)
+
+            unrelated = root / 'unrelated build output'
+            unrelated.mkdir()
+            external_builddir = paths[0].parent / 'builddir'
+            external_builddir.rmdir()
+            external_builddir.symlink_to(unrelated, target_is_directory=True)
+            symlink_result = subprocess.run(
+                ['/usr/bin/bash', str(first / 'packaging/build-flatpak.sh'), '--print-repo'],
+                env=custom_environment, capture_output=True, text=True)
+            self.assertEqual(symlink_result.returncode, 2)
+            self.assertIn('Refusing symlinked Flatpak artifact path', symlink_result.stderr)
+            self.assertTrue(unrelated.is_dir())
+
+    def test_flatpak_build_supports_native_builder_and_builder_flatpak(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            checkout = self.copy_flatpak_checkout(root)
+            base = root / 'flatpak artifacts'
+            tools = root / 'tools'
+            tools.mkdir()
+            self.write_test_tool(
+                tools, 'flatpak-builder',
+                'printf "builder cwd=%s\\n" "$PWD" >> "$CALL_LOG"\n'
+                'printf "builder arg=%s\\n" "$@" >> "$CALL_LOG"\n')
+            native = subprocess.run(
+                ['/usr/bin/bash', str(checkout / 'packaging/build-flatpak.sh')],
+                env=self.flatpak_environment(checkout, base, tools),
+                check=True, capture_output=True, text=True)
+            native_log = (root / 'calls.log').read_text().splitlines()
+            repository_line = next(
+                line.removeprefix('builder arg=')
+                for line in native_log if line.startswith('builder arg=--repo='))
+            repository = Path(repository_line.removeprefix('--repo='))
+            state_line = next(
+                line.removeprefix('builder arg=')
+                for line in native_log if line.startswith('builder arg=--state-dir='))
+            build_line = next(
+                Path(line.removeprefix('builder arg='))
+                for line in native_log
+                if Path(line.removeprefix('builder arg=')).name == 'builddir')
+            self.assertEqual(
+                repository,
+                Path(native.stdout.removeprefix('Flatpak repository: ').strip()))
+            self.assertEqual(
+                Path(state_line.removeprefix('--state-dir=')),
+                repository.parent / '.flatpak-builder')
+            self.assertEqual(build_line, repository.parent / 'builddir')
+            self.assertIn('builder arg=--force-clean', native_log)
+            self.assertIn(
+                f'builder arg={checkout / "net.local.topcec.yml"}', native_log)
+
+            (tools / 'flatpak-builder').unlink()
+            (root / 'calls.log').unlink()
+            for command in ('dirname', 'mkdir', 'sha256sum'):
+                executable = shutil.which(command)
+                self.assertIsNotNone(executable)
+                (tools / command).symlink_to(executable)
+            self.write_test_tool(
+                tools, 'flatpak',
+                'if test "$1" = info; then exit 0; fi\n'
+                'printf "flatpak cwd=%s\\n" "$PWD" >> "$CALL_LOG"\n'
+                'printf "flatpak arg=%s\\n" "$@" >> "$CALL_LOG"\n')
+            wrapper_environment = self.flatpak_environment(checkout, base, tools)
+            wrapper_environment['PATH'] = str(tools)
+            wrapper = subprocess.run(
+                ['/usr/bin/bash', str(checkout / 'packaging/build-flatpak.sh')],
+                env=wrapper_environment, check=True, capture_output=True, text=True)
+            wrapper_log = (root / 'calls.log').read_text().splitlines()
+            self.assertIn(f'flatpak cwd={repository.parent}', wrapper_log)
+            self.assertIn('flatpak arg=--nofilesystem=host', wrapper_log)
+            self.assertIn(f'flatpak arg=--filesystem={checkout}', wrapper_log)
+            self.assertIn(f'flatpak arg=--filesystem={repository.parent}', wrapper_log)
+            self.assertIn('flatpak arg=--command=flathub-build', wrapper_log)
+            self.assertIn(f'flatpak arg={checkout / "net.local.topcec.yml"}', wrapper_log)
+            self.assertIn(f'{repository}', wrapper.stdout)
+
+    def test_flatpak_updater_installs_external_repository(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            checkout = self.copy_flatpak_checkout(root)
+            base = root / 'external artifacts'
+            tools = root / 'tools'
+            tools.mkdir()
+            self.write_test_tool(
+                tools, 'git',
+                'case "$1" in\n'
+                '  rev-parse) exit 1 ;;\n'
+                '  status) exit 0 ;;\n'
+                '  pull) printf "git pull %s\\n" "$*" >> "$CALL_LOG"; exit 0 ;;\n'
+                '  *) exit 99 ;;\n'
+                'esac\n')
+            self.write_test_tool(tools, 'systemctl', 'exit 0\n')
+            self.write_test_tool(
+                tools, 'flatpak-builder',
+                'printf "builder %s\\n" "$*" >> "$CALL_LOG"\n')
+            self.write_test_tool(
+                tools, 'flatpak',
+                'printf "flatpak %s\\n" "$*" >> "$CALL_LOG"\n')
+            environment = self.flatpak_environment(checkout, base, tools)
+            subprocess.run(
+                ['/usr/bin/bash', '-c',
+                 'source "$1"; main "${@:2}"', 'test-update-user',
+                 str(checkout / 'packaging/update-user.sh')],
+                cwd=root, env=environment, check=True, capture_output=True, text=True)
+
+            checkout_hash = hashlib.sha256(str(checkout.resolve()).encode()).hexdigest()
+            repository = base.resolve() / checkout_hash / 'repo'
+            calls = (root / 'calls.log').read_text().splitlines()
+            self.assertIn('git pull pull --no-rebase --ff --no-edit --no-autostash', calls)
+            self.assertTrue(
+                any(f'--repo={repository}' in line for line in calls
+                    if line.startswith('builder ')),
+                calls)
+            self.assertIn(
+                'flatpak install --user --reinstall --noninteractive '
+                f'{repository} net.local.topcec',
+                calls)
+            self.assertFalse((checkout / 'repo').exists())
+
     def test_copyable_host_update_command_is_guarded_and_fail_fast(self):
         source = ast.parse((ROOT / 'cec-tv/topcec_gui.py').read_text())
         command = next(ast.literal_eval(node.value) for node in source.body

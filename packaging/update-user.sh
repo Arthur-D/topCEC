@@ -4,14 +4,8 @@ set -euo pipefail
 
 SOURCE_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 
-# The service and installed Flatpak belong to the desktop host, not Toolbx.
-if [[ -f /run/.containerenv || -f /.dockerenv ]]; then
-    if ! command -v host-spawn >/dev/null; then
-        printf 'Run this script on the desktop host (host-spawn is unavailable).\n' >&2
-        exit 1
-    fi
-    exec host-spawn bash "$SOURCE_DIR/packaging/update-user.sh" "$@"
-fi
+# shellcheck source=packaging/flatpak-paths.sh
+source "$SOURCE_DIR/packaging/flatpak-paths.sh"
 
 main() {
     if (( $# )); then
@@ -26,18 +20,7 @@ main() {
         }
     done
 
-    local -a builder
-    if command -v flatpak-builder >/dev/null; then
-        builder=(flatpak-builder --user --install-deps-from=flathub
-            --force-clean --repo=repo builddir)
-    elif flatpak info org.flatpak.Builder >/dev/null 2>&1; then
-        # flathub-build points dependency installation at the host's user
-        # Flatpak directory and uses the host Flatpak binary.
-        builder=(flatpak run --command=flathub-build org.flatpak.Builder)
-    else
-        printf 'Install flatpak-builder or the org.flatpak.Builder Flatpak first.\n' >&2
-        return 1
-    fi
+    topcec_prepare_flatpak_paths "$SOURCE_DIR"
 
     if git rev-parse --verify -q MERGE_HEAD >/dev/null; then
         printf 'Finish or abort the in-progress Git merge before updating.\n' >&2
@@ -68,9 +51,10 @@ main() {
     systemctl --user is-active --quiet topcec.service
 
     printf 'Building and installing the user Flatpak...\n'
-    "${builder[@]}" net.local.topcec.yml
+    bash "$SOURCE_DIR/packaging/build-flatpak.sh"
     # Install outside the Builder sandbox into the desktop user's installation.
-    flatpak install --user --reinstall --noninteractive "$SOURCE_DIR/repo" net.local.topcec
+    flatpak install --user --reinstall --noninteractive \
+        "$TOPCEC_FLATPAK_REPO_DIR" net.local.topcec
 
     # Close an old instance only after a successful build/install.
     if [[ -n "$(flatpak ps --columns=application | sed -n '/^net\.local\.topcec$/p')" ]]; then
@@ -80,5 +64,16 @@ main() {
     exec flatpak run net.local.topcec
 }
 
-# Read the whole function before git pull can replace this script.
-main "$@"
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    # The service and installed Flatpak belong to the desktop host, not Toolbx.
+    if [[ -f /run/.containerenv || -f /.dockerenv ]]; then
+        if ! command -v host-spawn >/dev/null; then
+            printf 'Run this script on the desktop host (host-spawn is unavailable).\n' >&2
+            exit 1
+        fi
+        exec host-spawn bash "$SOURCE_DIR/packaging/update-user.sh" "$@"
+    fi
+
+    # Read the whole function before git pull can replace this script.
+    main "$@"
+fi
