@@ -12,7 +12,6 @@ finish-args:
   - --socket=fallback-x11
   - --talk-name=net.local.CecActivity
   - --talk-name=org.kde.StatusNotifierWatcher
-  - --own-name=org.kde.StatusNotifierItem-*
   - --filesystem=xdg-cache/topcec/flatpak-icons:ro
   - --env=QT_QUICK_CONTROLS_STYLE=org.kde.desktop
 modules:
