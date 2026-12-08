@@ -68,6 +68,10 @@ Connection** after starting or updating the host. If the host is not installed,
 expand **Install the host service** for setup commands. If the desktop menu
 opens the native GUI instead, use `flatpak run net.local.topcec` explicitly.
 
+For a hardware-free developer UI preview and screenshot workflow, see
+[Visual preview](tools/preview/README.md), including isolated
+`--theme light|dark|system` selection.
+
 To update an existing checkout, reinstall the host files, restart the service,
 build/install the user Flatpak, and launch it, run:
 
@@ -113,8 +117,9 @@ The script stays attached to the GUI until it exits.
   correlate shortly before KWin reports cursor movement.
 - **Apps:** A Plasma screen-idle request blocks TV standby by default when the
   app is on a selected display. Check **Allow standby** to save an exception
-  for that app. This setting only affects topCEC. Use **Force block standby**
-  to keep the TV awake while an app has a window on a selected display.
+  for that app. This setting only affects topCEC. Use **Keep awake while visible**
+  to keep the TV awake while an app has a window on a selected display. These
+  policies are independent; keeping the TV awake takes precedence when both apply.
   PowerDevil may omit the application name. When possible, topCEC observes the
   original session-bus portal request, verifies the portal request path and
   forwarding backend, resolves that connection's PID and stable process
