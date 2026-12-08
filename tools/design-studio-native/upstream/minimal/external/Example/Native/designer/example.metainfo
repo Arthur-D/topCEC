@@ -1,0 +1,11 @@
+MetaInfo {
+    Type {
+        name: "Example.Native.NativeHeading"
+        ItemLibraryEntry {
+            name: "Native Heading"
+            category: "External Module Test"
+            version: "1.0"
+            requiredImport: "Example.Native"
+        }
+    }
+}

@@ -1,0 +1,36 @@
+MetaInfo {
+    Type {
+        name: "org.kde.kirigami.controls.Heading"
+
+        ItemLibraryEntry {
+            name: "Native Kirigami Heading"
+            category: "Native Kirigami Test"
+            version: "2.0"
+            requiredImport: "org.kde.kirigami.controls"
+            Property { name: "text"; type: "binding"; value: "qsTr(\"Native heading\")" }
+        }
+    }
+
+    Type {
+        name: "org.kde.kirigamiaddons.formcard.FormCard"
+
+        ItemLibraryEntry {
+            name: "Native Form Card"
+            category: "Native Kirigami Test"
+            version: "1.0"
+            requiredImport: "org.kde.kirigamiaddons.formcard"
+        }
+    }
+
+    Type {
+        name: "org.kde.kirigamiaddons.formcard.FormSwitchDelegate"
+
+        ItemLibraryEntry {
+            name: "Native Form Switch"
+            category: "Native Kirigami Test"
+            version: "1.0"
+            requiredImport: "org.kde.kirigamiaddons.formcard"
+            Property { name: "text"; type: "binding"; value: "qsTr(\"Native switch\")" }
+        }
+    }
+}
