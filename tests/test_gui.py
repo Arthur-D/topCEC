@@ -4117,8 +4117,8 @@ class GuiChecks(unittest.TestCase):
         module = (ROOT / 'packaging/flatpak/pyside.yml').read_text(
             encoding='utf-8')
         self.assertIn('--qtpaths=/usr/bin/qtpaths', module)
-        self.assertIn('--module-subset=Core,Gui,Network,DBus,OpenGL,Qml,Quick', module)
-        self.assertIn('from PySide6 import QtCore, QtDBus, QtGui, QtQml, QtQuick',
+        self.assertIn('--module-subset=Core,Gui,Widgets,Network,DBus,OpenGL,Qml,Quick', module)
+        self.assertIn('from PySide6 import QtCore, QtDBus, QtGui, QtQml, QtQuick, QtWidgets',
                       module)
         self.assertNotIn('LD_LIBRARY_PATH', module)
         self.assertIn('sha256:', module)

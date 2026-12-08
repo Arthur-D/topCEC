@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from PySide6.QtCore import QEvent, QEventLoop, QMetaObject, QObject, QTimer, QUrl, Qt, qInstallMessageHandler
-from PySide6.QtDBus import QDBusConnection
+from PySide6.QtDBus import QDBusConnection, QDBusMessage
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QGuiApplication, QKeyEvent
 from PySide6.QtQml import QQmlApplicationEngine, QQmlExpression
 from shiboken6 import delete
@@ -187,6 +187,135 @@ class PreviewTests(unittest.TestCase):
             clipboard = self.app.clipboard()
             clipboard.setText("headless-only")
             self.assertEqual(clipboard.text(), "headless-only")
+        finally:
+            delete(engine)
+
+    def test_desktop_preferences_are_simulated_in_preview(self):
+        backend = FixtureBackend("normal")
+        preferences = backend.desktopPreferences
+        self.assertTrue(preferences.trayEnabled)
+        self.assertFalse(preferences.autostartEnabled)
+        with patch("topcec_gui.QSettings") as settings, \
+                patch.object(preferences, "_request_autostart") as portal:
+            preferences.setTrayEnabled(False)
+            preferences.setAutostartEnabled(True)
+            self.assertFalse(preferences.trayEnabled)
+            self.assertTrue(preferences.autostartEnabled)
+            settings.assert_not_called()
+            portal.assert_not_called()
+
+    def test_native_autostart_and_preference_persistence(self):
+        import tempfile
+        from topcec_gui import DesktopPreferences, APP_ID
+        from PySide6.QtCore import QSettings, QStandardPaths
+        with tempfile.TemporaryDirectory() as temporary:
+            settings = QSettings(str(Path(temporary) / "preferences.ini"),
+                                 QSettings.Format.IniFormat)
+            with patch("topcec_gui.QSettings", return_value=settings):
+                preferences = DesktopPreferences()
+                self.assertTrue(preferences.trayEnabled)
+                self.assertFalse(preferences.autostartEnabled)
+                preferences.setTrayEnabled(False)
+            # A native install writes only to its user autostart directory.
+            with patch("topcec_gui.Path.exists", return_value=False), \
+                    patch.object(QStandardPaths, "writableLocation", return_value=temporary), \
+                    patch("shutil.which", return_value="/opt/top CEC/bin/topcec-gui"):
+                preferences.setAutostartEnabled(True)
+                entry = Path(temporary) / "autostart" / (APP_ID + ".desktop")
+                self.assertIn('Exec="/opt/top CEC/bin/topcec-gui" --background', entry.read_text())
+                self.assertTrue(preferences.autostartEnabled)
+                preferences.setAutostartEnabled(False)
+                self.assertFalse(preferences.autostartEnabled)
+            self.assertFalse(entry.exists())
+            self.assertFalse(settings.value("trayEnabled", True, type=bool))
+            self.assertFalse(settings.value("autostartEnabled", True, type=bool))
+
+    def test_portal_request_is_typed_and_errors_leave_toggle_unchanged(self):
+        from unittest.mock import Mock
+        from topcec_gui import DesktopPreferences
+        from PySide6.QtDBus import QDBusArgument
+        preferences = DesktopPreferences(memory=True)
+        bus = Mock()
+        bus.baseService.return_value = ":1.42"
+        watcher = Mock()
+        with patch("topcec_gui.QDBusConnection.sessionBus", return_value=bus), \
+                patch("topcec_gui.QDBusPendingCallWatcher", return_value=watcher):
+            preferences._request_autostart(True)
+        request = bus.asyncCall.call_args.args[0]
+        options = request.arguments()[1]
+        self.assertTrue(options["autostart"])
+        self.assertIsInstance(options["commandline"], QDBusArgument)
+        self.assertEqual(options["commandline"].currentSignature(), "as")
+        self.assertTrue(preferences.busy)
+        reply = QDBusMessage.createError("org.test.Error", "Portal unavailable")
+        watcher.reply.return_value = reply
+        preferences._autostart_requested(watcher)
+        self.assertFalse(preferences.busy)
+        self.assertFalse(preferences.autostartEnabled)
+        self.assertIn("Portal unavailable", preferences.message)
+
+    def test_tray_close_show_disable_and_quit(self):
+        import sys
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from topcec_gui import DesktopPreferences, TrayController
+        tray_type = Mock()
+        tray_type.isSystemTrayAvailable.return_value = True
+        tray_type.ActivationReason = SimpleNamespace(Trigger=1, DoubleClick=2)
+        widgets = SimpleNamespace(QSystemTrayIcon=tray_type, QMenu=Mock())
+        preferences = DesktopPreferences(memory=True)
+        window, app = Mock(), Mock()
+        # Use the existing application as QObject parent; mock application actions.
+        with patch.dict(sys.modules, {"PySide6.QtWidgets": widgets}):
+            controller = TrayController(self.app, window, preferences)
+            controller.app = app
+            close = QEvent(QEvent.Type.Close)
+            self.assertTrue(controller.eventFilter(window, close))
+            self.assertFalse(close.isAccepted())
+            window.hide.assert_called_once()
+            controller.activate(1)
+            window.showNormal.assert_called_once()
+            window.isVisible.return_value = False
+            preferences.setTrayEnabled(False)
+            app.setQuitOnLastWindowClosed.assert_called_with(True)
+            self.assertEqual(window.showNormal.call_count, 2)
+            controller.quit()
+            app.quit.assert_called_once()
+            preferences.setTrayEnabled(True)
+            tray_type.isSystemTrayAvailable.return_value = False
+            controller.update()
+            app.setQuitOnLastWindowClosed.assert_called_with(True)
+            # A normal event is delegated when no tray is available.
+            real_window = QObject()
+            controller.window = real_window
+            self.assertFalse(controller.eventFilter(real_window, QEvent(QEvent.Type.Close)))
+
+    def test_autostart_portal_denial_and_grant(self):
+        from topcec_gui import DesktopPreferences
+        preferences = DesktopPreferences(memory=True)
+        preferences._busy = True
+        preferences._autostart_response(1, {})
+        self.assertFalse(preferences.busy)
+        self.assertFalse(preferences.autostartEnabled)
+        self.assertIn("denied", preferences.message)
+        preferences._autostart_response(0, {"autostart": True})
+        self.assertTrue(preferences.autostartEnabled)
+        preferences._autostart_response(0, {"autostart": False})
+        self.assertFalse(preferences.autostartEnabled)
+
+    def test_desktop_controls_update_fixture(self):
+        backend = FixtureBackend("normal")
+        engine = QQmlApplicationEngine()
+        engine.rootContext().setContextProperty("topcec", backend)
+        try:
+            engine.load(QUrl.fromLocalFile(str(ROOT / "cec-tv" / "topcec.qml")))
+            window = engine.rootObjects()[0]
+            ui = PreviewAutomation(engine, window, backend)
+            ui.navigate("overview")
+            ui.click("trayEnabled")
+            ui.click("autostartEnabled")
+            self.assertFalse(backend.desktopPreferences.trayEnabled)
+            self.assertTrue(backend.desktopPreferences.autostartEnabled)
         finally:
             delete(engine)
 

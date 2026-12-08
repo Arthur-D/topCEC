@@ -1555,6 +1555,39 @@ Kirigami.ApplicationWindow {
                         }
                     }
 
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        visible: root.currentSection === 0
+                        spacing: Kirigami.Units.smallSpacing
+                        SelectableHeading {
+                            level: 3
+                            text: qsTr("Application")
+                        }
+                        FullWidthFrame {
+                            Layout.fillWidth: true
+                            FormCard.FormCheckDelegate {
+                                objectName: "trayEnabled"
+                                text: qsTr("Show tray icon")
+                                description: qsTr("Closing the window keeps topCEC in the tray when a system tray is available. Use the tray menu to quit.")
+                                checked: topcec.desktopPreferences.trayEnabled
+                                onToggled: topcec.desktopPreferences.setTrayEnabled(checked)
+                            }
+                            FormCard.FormCheckDelegate {
+                                objectName: "autostartEnabled"
+                                text: qsTr("Start at login")
+                                description: qsTr("Start the topCEC application at login. The host service is managed separately.")
+                                checked: topcec.desktopPreferences.autostartEnabled
+                                enabled: !topcec.desktopPreferences.busy
+                                onToggled: topcec.desktopPreferences.setAutostartEnabled(checked)
+                            }
+                            FormCard.FormTextDelegate {
+                                visible: topcec.desktopPreferences.busy || topcec.desktopPreferences.message.length > 0
+                                text: topcec.desktopPreferences.busy
+                                    ? qsTr("Waiting for desktop permission…") : topcec.desktopPreferences.message
+                            }
+                        }
+                    }
+
                     GridLayout {
                         Layout.fillWidth: true
                         visible: root.currentSection === 1 || root.currentSection === 2
