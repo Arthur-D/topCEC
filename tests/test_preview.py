@@ -273,12 +273,24 @@ class PreviewTests(unittest.TestCase):
             self.assertTrue(controller.eventFilter(window, close))
             self.assertFalse(close.isAccepted())
             window.hide.assert_called_once()
+            window.isVisible.return_value = False
             controller.activate(1)
             window.showNormal.assert_called_once()
+            window.isVisible.return_value = True
+            window.windowState.return_value = Qt.WindowState.WindowNoState
+            controller.activate(1)
+            self.assertEqual(window.hide.call_count, 2)
+            controller.activate(2)
+            controller.activate(3)  # Context menu activation must not toggle.
+            self.assertEqual(window.hide.call_count, 2)
+            self.assertEqual(window.showNormal.call_count, 1)
+            window.windowState.return_value = Qt.WindowState.WindowMinimized
+            controller.activate(1)
+            self.assertEqual(window.showNormal.call_count, 2)
             window.isVisible.return_value = False
             preferences.setTrayEnabled(False)
             app.setQuitOnLastWindowClosed.assert_called_with(True)
-            self.assertEqual(window.showNormal.call_count, 2)
+            self.assertEqual(window.showNormal.call_count, 3)
             controller.quit()
             app.quit.assert_called_once()
             preferences.setTrayEnabled(True)
