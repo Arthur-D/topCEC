@@ -160,6 +160,7 @@ Kirigami.ApplicationWindow {
                 objectName: "overviewNavigation"
                 text: "Overview"
                 icon.name: "view-dashboard"
+                enabled: !root.setupRequired
                 checked: root.currentSection === 0
                 onTriggered: root.currentSection = 0
             },
@@ -167,6 +168,7 @@ Kirigami.ApplicationWindow {
                 objectName: "equipmentNavigation"
                 text: "Display"
                 icon.name: "video-display"
+                enabled: !root.setupRequired
                 checked: root.currentSection === 1
                 onTriggered: root.currentSection = 1
             },
@@ -174,6 +176,7 @@ Kirigami.ApplicationWindow {
                 objectName: "standbyNavigation"
                 text: "Standby"
                 icon.name: "preferences-system-power-management"
+                enabled: !root.setupRequired
                 checked: root.currentSection === 2
                 onTriggered: root.currentSection = 2
             },
@@ -181,6 +184,7 @@ Kirigami.ApplicationWindow {
                 objectName: "inputNavigation"
                 text: "Input"
                 icon.name: "input-keyboard"
+                enabled: !root.setupRequired
                 checked: root.currentSection === 3
                 onTriggered: root.currentSection = 3
             },
@@ -188,6 +192,7 @@ Kirigami.ApplicationWindow {
                 objectName: "diagnosticsNavigation"
                 text: "Diagnostics"
                 icon.name: "utilities-log-viewer"
+                enabled: !root.setupRequired
                 checked: root.currentSection === 4
                 onTriggered: root.openDiagnostics()
             }
@@ -377,10 +382,11 @@ Kirigami.ApplicationWindow {
     component SelectableLabel: Controls.TextArea {
         readOnly: true
         selectByMouse: true
+        activeFocusOnTab: false
         textFormat: TextEdit.PlainText
         padding: 0
         background: null
-        color: Kirigami.Theme.textColor
+        color: enabled ? Kirigami.Theme.textColor : Kirigami.Theme.disabledTextColor
         wrapMode: TextEdit.Wrap
     }
 
@@ -409,10 +415,13 @@ Kirigami.ApplicationWindow {
         RowLayout {
             Layout.fillWidth: true
             Rectangle {
+                objectName: "diagnosticIndicator"
                 Layout.preferredWidth: Kirigami.Units.smallSpacing * 2
                 Layout.preferredHeight: width
                 radius: width / 2
                 color: state.stateColor
+                border.width: 1
+                border.color: Kirigami.Theme.textColor
             }
             SelectableLabel {
                 Layout.fillWidth: true
@@ -474,6 +483,24 @@ Kirigami.ApplicationWindow {
     readonly property bool standbyBlocked: topcec.standbyReason.startsWith("Automatic standby blocked:")
     readonly property string standbyBlockReason: root.standbyBlocked
         ? topcec.standbyReason.slice("Automatic standby blocked:".length).trim() : ""
+    readonly property string manualStandbyDisabledReason: !topcec.backendAvailable
+        ? "Manual standby is unavailable because the host is disconnected: "
+            + topcec.connectionMessage
+        : (topcec.serviceStatus !== "running"
+            ? "Manual standby is unavailable because monitoring is inactive"
+                + (topcec.inputPermissionMessage.length > 0
+                    ? ": " + topcec.inputPermissionMessage : ".")
+            : (root.standbyBlocked
+                ? "Manual standby is unavailable because automatic standby is blocked: "
+                    + root.standbyBlockReason
+                : (topcec.standbyReason.length > 0
+                    ? "Manual standby is unavailable: " + topcec.standbyReason
+                    : "Manual standby is unavailable because the current standby status is unknown.")))
+    readonly property string simulationExplanation: !topcec.backendAvailable
+        ? "Manual power actions are simulated; no CEC command is sent. The host is disconnected, so background monitoring is unavailable."
+        : (root.serviceHealthy
+            ? "Manual power actions are simulated; no CEC command is sent. Background monitoring remains active."
+            : "Manual power actions are simulated; no CEC command is sent. Background monitoring is inactive.")
     readonly property bool serviceHealthy: topcec.backendAvailable
         && topcec.serviceStatus === "running"
     readonly property bool cecAdapterSelected: adapterField.detected
@@ -611,6 +638,11 @@ Kirigami.ApplicationWindow {
     }
 
     component CopyableFormButton: FormCard.FormButtonDelegate {
+        id: formButton
+        descriptionItem.color: formButton.enabled
+            ? Kirigami.Theme.textColor : Kirigami.Theme.disabledTextColor
+        descriptionItem.wrapMode: Text.Wrap
+        descriptionItem.activeFocusOnTab: false
         TapHandler {
             acceptedButtons: Qt.RightButton
             onTapped: root.showCaption(parent.text)
@@ -641,6 +673,16 @@ Kirigami.ApplicationWindow {
                 ? Kirigami.Theme.textColor : Kirigami.Theme.disabledTextColor
             text: control.text
             verticalAlignment: TextEdit.AlignVCenter
+        }
+        Rectangle {
+            objectName: control.objectName + ":focusRing"
+            anchors.fill: control
+            visible: control.activeFocus
+            color: "transparent"
+            radius: Kirigami.Units.smallSpacing
+            border.width: control.activeFocus ? 2 : 0
+            border.color: Kirigami.Theme.textColor
+            Accessible.ignored: true
         }
         Component.onCompleted: if (contentItem) contentItem.opacity = 0
         TapHandler {
@@ -1095,7 +1137,7 @@ Kirigami.ApplicationWindow {
                 }
                 CopyableButton {
                     objectName: "copyPageButton"
-                    text: root.onDiagnosticsPage ? "Copy diagnostics"
+                    text: root.onDiagnosticsPage ? (root.width < 500 ? "Copy" : "Copy diagnostics")
                         : (root.width < 500 ? "Copy" : "Copy page text")
                     icon.name: "edit-copy"
                     flat: true
@@ -1206,7 +1248,7 @@ Kirigami.ApplicationWindow {
                             objectName: "setupExplanation"
                             Layout.fillWidth: true
                             wrapMode: Text.Wrap
-                            text: "The topCEC background service is required to monitor displays and control HDMI-CEC devices. It runs outside the Flatpak sandbox."
+                            text: "The topCEC background service is required to monitor displays and control HDMI-CEC devices. It runs outside the Flatpak sandbox. Display, Standby, Input, and Diagnostics become available after the host connects."
                         }
                         SelectableLabel {
                             Layout.fillWidth: true
@@ -1324,9 +1366,22 @@ Kirigami.ApplicationWindow {
                         Layout.fillWidth: true
                         visible: root.currentSection === 0
                         GridLayout {
+                            id: powerGrid
                             width: parent.width
-                            columns: width >= 420 ? 2 : 1
+                            columns: width >= serviceStatusMetrics.advanceWidth
+                                + powerStateMetrics.advanceWidth + monitoringStatusRow.spacing
+                                + powerActions.Layout.preferredWidth + columnSpacing ? 2 : 1
                             columnSpacing: Kirigami.Units.mediumSpacing
+                            TextMetrics {
+                                id: serviceStatusMetrics
+                                font: serviceStatusLabel.font
+                                text: serviceStatusLabel.text
+                            }
+                            TextMetrics {
+                                id: powerStateMetrics
+                                font: powerStateLabel.font
+                                text: powerStateLabel.text
+                            }
                             ColumnLayout {
                                 Layout.fillWidth: true
                                 spacing: Kirigami.Units.smallSpacing
@@ -1336,27 +1391,35 @@ Kirigami.ApplicationWindow {
                                     text: "TV power"
                                 }
                                 RowLayout {
+                                    id: monitoringStatusRow
                                     objectName: "monitoringStatusRow"
                                     Layout.fillWidth: true
                                     spacing: Kirigami.Units.smallSpacing
                                     SelectableLabel {
+                                        id: serviceStatusLabel
                                         objectName: "serviceStatusLabel"
-                                        Layout.minimumWidth: implicitWidth
-                                        wrapMode: TextEdit.NoWrap
+                                        Layout.minimumWidth: 0
                                         text: root.headerStatus + ","
-                                        color: root.serviceHealthy
-                                            ? Kirigami.Theme.positiveTextColor : Kirigami.Theme.textColor
+                                        color: Kirigami.Theme.textColor
                                     }
                                     SelectableLabel {
+                                        id: powerStateLabel
                                         objectName: "powerStateLabel"
                                         Layout.fillWidth: true
+                                        Layout.minimumWidth: 0
                                         font.bold: true
                                         text: root.powerStateText()
                                     }
                                 }
                             }
-                            RowLayout {
+                            Flow {
+                                id: powerActions
+                                Layout.fillWidth: true
+                                spacing: Kirigami.Units.smallSpacing
+                                Layout.preferredWidth: tvOnButton.implicitWidth
+                                    + tvStandbyButton.implicitWidth + spacing
                                 CopyableButton {
+                                    id: tvOnButton
                                     objectName: "tvOnButton"
                                     text: "Turn on"
                                     icon.name: "system-shutdown"
@@ -1364,6 +1427,7 @@ Kirigami.ApplicationWindow {
                                     onClicked: topcec.requestPower("on")
                                 }
                                 CopyableButton {
+                                    id: tvStandbyButton
                                     objectName: "tvStandbyButton"
                                     text: "Standby"
                                     icon.name: "system-suspend"
@@ -1372,6 +1436,13 @@ Kirigami.ApplicationWindow {
                                         && topcec.standbyReason === "Automatic standby allowed"
                                     onClicked: topcec.requestPower("off")
                                 }
+                            }
+                            SelectableLabel {
+                                objectName: "manualStandbyDisabledReason"
+                                Layout.fillWidth: true
+                                Layout.columnSpan: Math.max(1, powerGrid.columns)
+                                visible: !tvStandbyButton.enabled
+                                text: root.manualStandbyDisabledReason
                             }
                         }
                     }
@@ -1452,7 +1523,8 @@ Kirigami.ApplicationWindow {
                                     CopyableFormButton {
                                         text: "Automatic standby"
                                         description: (root.monitoringWarning ? "Blocked · " : "") + root.timeoutSummary
-                                        icon.name: "preferences-system-power-management"
+                                        icon.name: root.monitoringWarning
+                                            ? "dialog-warning" : "preferences-system-power-management"
                                         onClicked: root.currentSection = 2
                                     }
                                     FormCard.FormDelegateSeparator {}
@@ -1516,20 +1588,23 @@ Kirigami.ApplicationWindow {
                                 ColumnLayout {
                                     width: parent.width
                                     spacing: Kirigami.Units.smallSpacing
-                                    RowLayout {
+                                    GridLayout {
                                         Layout.fillWidth: true
-                                        spacing: Kirigami.Units.smallSpacing
+                                        columns: width >= outputRowLabel.implicitWidth
+                                            + outputField.implicitWidth + columnSpacing ? 2 : 1
+                                        columnSpacing: Kirigami.Units.smallSpacing
                                         SelectableLabel {
-                                            Layout.preferredWidth: Kirigami.Units.gridUnit * 5
-                                            Layout.preferredHeight: 34
-                                            verticalAlignment: TextEdit.AlignVCenter
+                                            id: outputRowLabel
+                                            Layout.fillWidth: true
+                                            Layout.minimumWidth: 0
+                                            Layout.alignment: Qt.AlignVCenter
                                             text: "TV display"
                                         }
                                         EquipmentSelector {
                                             id: outputField
                                             objectName: "outputField"
                                             Layout.fillWidth: true
-                                            Layout.minimumWidth: 120
+                                            Layout.minimumWidth: 0
                                             equipment: topcec.detectedOutputs
                                             manualEntry: manualOutput.checked
                                             choosePrompt: "Choose a detected display"
@@ -1549,20 +1624,23 @@ Kirigami.ApplicationWindow {
                                         text: "Enter display name manually"
                                         onToggled: root.markSettingsDirty()
                                     }
-                                    RowLayout {
+                                    GridLayout {
                                         Layout.fillWidth: true
-                                        spacing: Kirigami.Units.smallSpacing
+                                        columns: width >= adapterRowLabel.implicitWidth
+                                            + adapterField.implicitWidth + columnSpacing ? 2 : 1
+                                        columnSpacing: Kirigami.Units.smallSpacing
                                         SelectableLabel {
-                                            Layout.preferredWidth: Kirigami.Units.gridUnit * 5
-                                            Layout.preferredHeight: 34
-                                            verticalAlignment: TextEdit.AlignVCenter
+                                            id: adapterRowLabel
+                                            Layout.fillWidth: true
+                                            Layout.minimumWidth: 0
+                                            Layout.alignment: Qt.AlignVCenter
                                             text: "CEC adapter"
                                         }
                                         EquipmentSelector {
                                             id: adapterField
                                             objectName: "adapterField"
                                             Layout.fillWidth: true
-                                            Layout.minimumWidth: 120
+                                            Layout.minimumWidth: 0
                                             equipment: topcec.detectedAdapters
                                             manualEntry: manualAdapter.checked
                                             choosePrompt: "Choose a detected CEC adapter"
@@ -1608,17 +1686,14 @@ Kirigami.ApplicationWindow {
                                         text: "Choose which displays stay available to the operating system when powered off or temporarily disconnected. This can prevent display topology changes and interruptions to screen capture."
                                     }
                                     SelectableLabel {
+                                        objectName: "keepDisplayCompatibility"
                                         Layout.fillWidth: true
-                                        color: Kirigami.Theme.neutralTextColor
                                         text: "A physically disconnected display may remain logically available. Compatibility depends on the GPU driver and display hardware. Changes take effect after a restart when indicated."
                                     }
                                     SelectableLabel {
                                         objectName: "keepDisplayActionFeedback"
                                         Layout.fillWidth: true
                                         visible: topcec.keepDisplayActionMessage.length > 0
-                                        color: topcec.keepDisplayBusy
-                                            ? Kirigami.Theme.textColor
-                                            : Kirigami.Theme.negativeTextColor
                                         text: topcec.keepDisplayActionMessage
                                     }
                                     Repeater {
@@ -1679,12 +1754,6 @@ Kirigami.ApplicationWindow {
                                                 Layout.fillWidth: true
                                                 text: root.keepDisplayStatus(
                                                     keepDisplayRow.displayState)
-                                                color: {
-                                                    let state = keepDisplayRow.displayState.state
-                                                    return ["conflict", "error"].includes(state)
-                                                        ? Kirigami.Theme.negativeTextColor
-                                                        : Kirigami.Theme.textColor
-                                                }
                                             }
                                         }
                                     }
@@ -1717,28 +1786,47 @@ Kirigami.ApplicationWindow {
                                 ColumnLayout {
                                     width: parent.width
                                     spacing: Kirigami.Units.smallSpacing
-                                    RowLayout {
+                                    GridLayout {
                                         Layout.fillWidth: true
+                                        columns: width >= idleTimeoutLabel.implicitWidth
+                                            + timeoutMode.implicitWidth + columnSpacing ? 2 : 1
+                                        columnSpacing: Kirigami.Units.smallSpacing
                                         SelectableLabel {
+                                            id: idleTimeoutLabel
                                             objectName: "idleTimeoutLabel"
                                             text: "Idle timeout"
-                                            wrapMode: TextEdit.NoWrap
-                                            Layout.minimumWidth: implicitWidth
+                                            Layout.fillWidth: true
+                                            Layout.minimumWidth: 0
                                         }
                                         CopyableComboBox {
                                             id: timeoutMode
                                             objectName: "timeoutMode"
                                             Layout.fillWidth: true
+                                            Layout.minimumWidth: 0
                                             Accessible.name: "Idle timeout"
-                                            model: [topcec.plasmaTimeoutLabel, "Custom", "Disabled"]
+                                            Accessible.description: topcec.plasmaTimeoutLabel
+                                            model: ["Follow Plasma", "Custom", "Disabled"]
                                             onActivated: root.markSettingsDirty()
                                         }
                                     }
-                                    RowLayout {
+                                    SelectableLabel {
+                                        objectName: "plasmaTimeoutDescription"
                                         Layout.fillWidth: true
+                                        visible: timeoutMode.currentIndex === 0
+                                        text: topcec.plasmaTimeoutLabel
+                                    }
+                                    GridLayout {
+                                        Layout.fillWidth: true
+                                        columns: width >= timeoutDurationLabel.implicitWidth
+                                            + timeoutMinutes.implicitWidth
+                                            + timeoutDurationUnits.implicitWidth
+                                            + columnSpacing * 2 ? 3 : 1
+                                        columnSpacing: Kirigami.Units.smallSpacing
                                         visible: timeoutMode.currentIndex === 1
                                         SelectableLabel {
+                                            id: timeoutDurationLabel
                                             Layout.fillWidth: true
+                                            Layout.minimumWidth: 0
                                             text: "Put TV in standby after"
                                         }
                                         Controls.SpinBox {
@@ -1756,7 +1844,10 @@ Kirigami.ApplicationWindow {
                                             }
                                             Keys.onMenuPressed: root.showCaption(textFromValue(value, locale))
                                         }
-                                        SelectableLabel { text: "minutes" }
+                                        SelectableLabel {
+                                            id: timeoutDurationUnits
+                                            text: "minutes"
+                                        }
                                     }
                                 }
                             }
@@ -1860,7 +1951,6 @@ Kirigami.ApplicationWindow {
                         SelectableLabel {
                             objectName: "retainedInputs"
                             Layout.fillWidth: true
-                            color: Kirigami.Theme.neutralTextColor
                             visible: root.unresolvedInputs().length > 0
                             text: "Unlisted input paths\n"
                                 + root.unresolvedInputs().map(path => root.retainedValue(path)).join("\n")
@@ -1879,7 +1969,6 @@ Kirigami.ApplicationWindow {
                         SelectableLabel {
                             objectName: "unstableInputs"
                             Layout.fillWidth: true
-                            color: Kirigami.Theme.neutralTextColor
                             visible: root.unstableInputs().length > 0
                             text: "Some selected devices only have /dev/input/event paths. "
                                 + "These can change after reconnecting or restarting; check your selection if saving fails.\n"
@@ -2060,9 +2149,9 @@ Kirigami.ApplicationWindow {
                                 Layout.fillWidth: true
                                 visible: appPolicyHelpToggle.checked
                                 text: (topcec.automaticIdleInhibition
-                                    ? "Check Allow standby to make an exception for an app."
-                                    : "Turn off Allow standby to honor an app's Plasma screen-idle request.")
-                                    + " Unidentified PowerDevil requests appear by inhibition type and reason. Force block standby keeps the TV on while a named app has a window on a selected display, or while the exact unidentified request is active. These options control TV standby only."
+                                    ? "Allow standby exempts an app's screen-idle request."
+                                    : "Allow standby controls whether this app's screen-idle request blocks TV standby.")
+                                    + " Keep awake while visible is independent and can coexist with that exception; when both apply, keeping the TV awake takes precedence. Unidentified PowerDevil requests appear by inhibition type and reason. These options control TV standby only."
                             }
                             CopyableCheckBox {
                                 id: allowUnknownAppStatus
@@ -2182,7 +2271,7 @@ Kirigami.ApplicationWindow {
                                                 Layout.fillWidth: true
                                                 visible: modelData.inhibitionReason.length > 0
                                                 text: modelData.inhibitionReason
-                                                color: Kirigami.Theme.disabledTextColor
+                                                color: Kirigami.Theme.textColor
                                             }
                                         }
                                     }
@@ -2194,7 +2283,8 @@ Kirigami.ApplicationWindow {
                                         Layout.maximumWidth: implicitWidth
                                         Layout.alignment: Qt.AlignTop | Qt.AlignLeft
                                         text: "Allow standby"
-                                        Accessible.name: modelData.name + " allow standby"
+                                        Accessible.name: modelData.name + " allow TV standby despite its screen-idle request"
+                                        Accessible.description: "Independent from the keep-awake-while-visible policy; both settings can be enabled."
                                         checked: !modelData.groupIds.some(id =>
                                             !root.idleExceptionsDraft.includes(id)
                                             && (root.idleAppsDraft.includes(id)
@@ -2209,8 +2299,9 @@ Kirigami.ApplicationWindow {
                                         Layout.column: appRow.stackPolicies ? 0 : (appRow.stackName ? 1 : 2)
                                         Layout.maximumWidth: implicitWidth
                                         Layout.alignment: Qt.AlignTop | Qt.AlignLeft
-                                        text: "Force block standby"
-                                        Accessible.name: modelData.name + " force block standby"
+                                        text: "Keep awake while visible"
+                                        Accessible.name: modelData.name + " keep TV awake while visible on a selected display"
+                                        Accessible.description: "Can coexist with Allow standby and takes precedence when both policies apply."
                                         checked: modelData.groupIds.some(id => root.forceAppsDraft.includes(id))
                                         onClicked: root.setAppGroup(modelData.groupIds, checked, true)
                                     }
@@ -2605,16 +2696,22 @@ Kirigami.ApplicationWindow {
                         FullWidthFrame {
                             Layout.fillWidth: true
                             GridLayout {
+                                objectName: "monitoringStatusGrid"
                                 width: parent.width
-                                columns: width >= 330 ? 3 : 1
+                                readonly property real minimumStateWidth:
+                                    Kirigami.Theme.defaultFont.pointSize * 15
+                                columns: width >= minimumStateWidth * 3 + columnSpacing * 2
+                                    ? 3 : (width >= minimumStateWidth * 2 + columnSpacing ? 2 : 1)
                                 columnSpacing: Kirigami.Units.mediumSpacing
                                 DiagnosticState {
+                                    id: hostServiceDiagnostic
                                     label: "Host service"
                                     value: root.hostConnectionStatus
                                     stateColor: topcec.backendAvailable ? Kirigami.Theme.positiveTextColor
                                         : Kirigami.Theme.disabledTextColor
                                 }
                                 DiagnosticState {
+                                    id: monitoringDiagnostic
                                     label: "Monitoring"
                                     value: root.monitoringStatus
                                     stateColor: root.serviceHealthy ? Kirigami.Theme.positiveTextColor
@@ -2622,8 +2719,14 @@ Kirigami.ApplicationWindow {
                                             : Kirigami.Theme.disabledTextColor)
                                 }
                                 DiagnosticState {
+                                    id: powerDiagnostic
                                     label: "TV power"
                                     value: topcec.powerState.charAt(0).toUpperCase() + topcec.powerState.slice(1)
+                                    stateColor: topcec.powerState.toLowerCase() === "on"
+                                        ? Kirigami.Theme.positiveTextColor
+                                        : (topcec.powerState.toLowerCase() === "off"
+                                            ? Kirigami.Theme.neutralTextColor
+                                            : Kirigami.Theme.disabledTextColor)
                                 }
                             }
                         }
@@ -2651,7 +2754,8 @@ Kirigami.ApplicationWindow {
                                 spacing: Kirigami.Units.smallSpacing
                                 SelectableLabel {
                                     Layout.fillWidth: true
-                                    text: "Preview manual power actions without sending a CEC command. Background monitoring continues."
+                                    objectName: "simulationExplanation"
+                                    text: root.simulationExplanation
                                 }
                                 Flow {
                                     objectName: "simulationActions"
