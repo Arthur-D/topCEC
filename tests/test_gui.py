@@ -1293,24 +1293,28 @@ class GuiChecks(unittest.TestCase):
             'plasma_timeout_seconds': 600,
         }))
         timeout.setProperty('currentIndex', 0)
-        self.assertEqual(timeout.property('currentText'),
+        self.assertEqual(timeout.property('currentText'), 'Follow Plasma')
+        timeout_description = window.findChild(QObject, 'plasmaTimeoutDescription')
+        self.assertTrue(timeout_description.property('visible'))
+        self.assertEqual(timeout_description.property('text'),
                          'Follow Plasma power setting (10 minutes)')
         backend._status_poll_reply(0, self.reply({
             'plasma_timeout_read': True,
             'plasma_timeout_seconds': 300,
         }))
-        self.assertEqual(timeout.property('currentText'),
+        self.assertEqual(timeout_description.property('text'),
                          'Follow Plasma power setting (5 minutes)')
         backend._status_poll_reply(0, self.reply({
             'plasma_timeout_read': False,
             'plasma_timeout_seconds': None,
             'plasma_timeout_fallback': True,
         }))
-        self.assertEqual(timeout.property('currentText'),
+        self.assertEqual(timeout_description.property('text'),
                          'Follow Plasma power setting (unavailable; using 5 minutes)')
         self.assertFalse(minutes.property('visible'))
         timeout.setProperty('currentIndex', 1)
         self.assertTrue(minutes.property('visible'))
+        self.assertFalse(timeout_description.property('visible'))
 
         self.assertFalse(window.findChild(QObject, 'simulateOnButton').property('visible'))
         self.assertFalse(window.findChild(QObject, 'simulateOffButton').property('visible'))
@@ -1510,7 +1514,7 @@ class GuiChecks(unittest.TestCase):
             QTest.qWait(100)
             self.assertFalse(details.property('visible'))
             self.assertFalse(devices.property('visible'))
-            self.assertEqual(copy.property('text'), 'Copy diagnostics')
+            self.assertEqual(copy.property('text'), 'Copy' if width < 500 else 'Copy diagnostics')
             QMetaObject.invokeMethod(copy, 'click')
             report = app.clipboard().text()
             for expected in ('Host service: Connected', 'Monitoring: Active', 'TV power:',
@@ -2283,7 +2287,8 @@ class GuiChecks(unittest.TestCase):
         self.assertFalse(help_text.property('visible'))
         QMetaObject.invokeMethod(window.findChild(QObject, 'appPolicyHelpToggle'), 'click')
         self.assertTrue(help_text.property('visible'))
-        self.assertIn('Force block standby', help_text.property('text'))
+        self.assertIn('Keep awake while visible', help_text.property('text'))
+        self.assertIn('takes precedence', help_text.property('text'))
         window.setProperty('currentSection', 3)
         app.processEvents()
         QMetaObject.invokeMethod(window.findChild(QObject, 'openStandbyFromInput'), 'click')
@@ -2723,7 +2728,7 @@ class GuiChecks(unittest.TestCase):
             ['idleInhibitionApps'], [])
         QMetaObject.invokeMethod(removed_allow, 'click')
         self.assertEqual(player.findChild(QObject, 'forceApp:player.desktop').property('text'),
-                         'Force block standby')
+                         'Keep awake while visible')
         QMetaObject.invokeMethod(allow, 'click')
         self.assertTrue(allow.property('checked'))
         self.assertEqual(json.loads(QQmlExpression(
