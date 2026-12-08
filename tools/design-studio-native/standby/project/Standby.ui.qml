@@ -170,6 +170,7 @@ Item {
                             Layout.preferredWidth: Units.iconSizes.medium
                             Layout.preferredHeight: Units.iconSizes.medium
                             source: "firefox"
+                            fallback: "internet-web-browser"
                             Accessible.ignored: true
                         }
                         Controls.Label { Layout.fillWidth: true; text: Sample.primaryApp; font.bold: true }
@@ -196,6 +197,7 @@ Item {
                             Layout.preferredWidth: Units.iconSizes.medium
                             Layout.preferredHeight: Units.iconSizes.medium
                             source: "haruna"
+                            fallback: "applications-multimedia"
                             Accessible.ignored: true
                         }
                         Controls.Label { Layout.fillWidth: true; text: Sample.secondaryApp; font.bold: true }

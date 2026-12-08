@@ -4,35 +4,71 @@ set -eu
 base=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 native=$(CDPATH= cd -- "$base/.." && pwd -P)
 if [ "${1:-}" != "--inside-flatpak" ]; then
+    controls_style=${QT_QUICK_CONTROLS_STYLE:-org.kde.desktop}
+    fallback_style=${QT_QUICK_CONTROLS_FALLBACK_STYLE:-Basic}
     if [ -f /.flatpak-info ]; then
-        exec flatpak-spawn --host flatpak run --command=sh io.qt.qtdesignstudio \
+        exec flatpak-spawn --host flatpak run \
+            --env="QT_QUICK_CONTROLS_STYLE=$controls_style" \
+            --env="QT_QUICK_CONTROLS_FALLBACK_STYLE=$fallback_style" \
+            --command=sh io.qt.qtdesignstudio \
             "$base/launch.sh" --inside-flatpak "$@"
     fi
-    exec flatpak run --command=sh io.qt.qtdesignstudio \
+    exec flatpak run \
+        --env="QT_QUICK_CONTROLS_STYLE=$controls_style" \
+        --env="QT_QUICK_CONTROLS_FALLBACK_STYLE=$fallback_style" \
+        --command=sh io.qt.qtdesignstudio \
         "$base/launch.sh" --inside-flatpak "$@"
 fi
 shift
+: "${QT_QUICK_CONTROLS_STYLE:=org.kde.desktop}"
+: "${QT_QUICK_CONTROLS_FALLBACK_STYLE:=Basic}"
+export QT_QUICK_CONTROLS_STYLE QT_QUICK_CONTROLS_FALLBACK_STYLE
 mode=designer
 palette=false
+kde_platform=false
+widget_app=false
 for arg in "$@"; do
     case "$arg" in
         --palette) palette=true ;;
+        --kde-platform) kde_platform=true ;;
+        --widget-app) widget_app=true ;;
         --runtime) mode=runtime ;;
         --self-test) mode=self-test ;;
-        *) echo "Usage: sh $0 [--palette] [--runtime|--self-test]" >&2; exit 2 ;;
+        *) echo "Usage: sh $0 [--palette] [--kde-platform] [--widget-app] [--runtime|--self-test]" >&2; exit 2 ;;
     esac
 done
 if [ "$mode" = runtime ] && [ "$palette" = true ]; then
     echo "--palette applies only to Designer" >&2
     exit 2
 fi
+if [ "$mode" = runtime ] && [ "$widget_app" = true ]; then
+    echo "--widget-app applies only to Designer" >&2
+    exit 2
+fi
 
 state=$(mktemp -d /tmp/topcec-standby-design.XXXXXX)
-mkdir -p "$state/home" "$state/data" "$state/config" "$state/cache"
+mkdir -p "$state/home" "$state/data" "$state/config" "$state/cache" "$state/state"
 export HOME="$state/home" XDG_DATA_HOME="$state/data"
 export XDG_CONFIG_HOME="$state/config" XDG_CACHE_HOME="$state/cache"
+export XDG_STATE_HOME="$state/state"
 export GSETTINGS_BACKEND=memory
+if [ "$kde_platform" = true ]; then
+    plugin_root=$(qtpaths6 --query QT_INSTALL_PLUGINS)
+    if [ ! -r "$plugin_root/platformthemes/KDEPlasmaPlatformTheme6.so" ]; then
+        echo "KDE platform theme plugin is unavailable in $plugin_root/platformthemes" >&2
+        exit 1
+    fi
+    export QT_QPA_PLATFORMTHEME=kde
+fi
+if [ "$widget_app" = true ]; then
+    export QMLDESIGNER_FORCE_QAPPLICATION=true
+fi
 qml_root=$(qtpaths6 --query QT_INSTALL_QML)
+if [ "$QT_QUICK_CONTROLS_STYLE" = org.kde.desktop ] \
+    && [ ! -r "$qml_root/org/kde/desktop/qmldir" ]; then
+    echo "KDE Controls style not found at $qml_root/org/kde/desktop; install a compatible runtime or select another QT_QUICK_CONTROLS_STYLE." >&2
+    exit 1
+fi
 for module in kirigami kirigamiaddons/formcard; do
     if [ ! -r "$qml_root/org/kde/$module/qmldir" ]; then
         echo "Required QML module is missing: $qml_root/org/kde/$module/qmldir" >&2
@@ -118,8 +154,14 @@ if [ "$palette" = true ]; then
 fi
 
 printf 'Project: %s/standby.qmlproject\nDesigner state: %s\n' "$project" "$state"
+printf 'Requested Controls style: %s (fallback: %s)\n' \
+    "$QT_QUICK_CONTROLS_STYLE" "$QT_QUICK_CONTROLS_FALLBACK_STYLE"
+printf 'Requested Qt platform theme: %s\n' "${QT_QPA_PLATFORMTHEME:-automatic}"
+if [ "$widget_app" = true ]; then
+    echo "Experimental Puppet QApplication requested."
+fi
 if [ "$mode" = runtime ]; then
-    exec env QT_QUICK_CONTROLS_STYLE=org.kde.desktop qml -I "$project" "$preview"
+    exec qml -I "$project" "$preview"
 fi
 if [ "$mode" = designer ]; then
     if [ "$palette" = true ]; then
@@ -129,7 +171,7 @@ if [ "$mode" = designer ]; then
         "$project/standby.qmlproject" "$project/Standby.ui.qml"
 fi
 
-export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QUICK_CONTROLS_STYLE=org.kde.desktop
+export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software
 export DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent QDS_STORE_PROJECTSTORAGE_IN_PROJECT=1
 for file in "$project/Standby.ui.qml" "$preview"; do
     qmllint --ignore-settings -W 0 -I "$project" "$file"
@@ -153,7 +195,7 @@ if grep -E '(^| )([Ee]rror|[Ww]arning|TypeError|ReferenceError|failed to load)|p
 fi
 status=0
 timeout -k 3s 30s strace -f -qq -e trace=openat -s 512 -o "$state/trace" \
-    env LD_PRELOAD="$preload" /app/bin/qtdesignstudio -settingspath "$state/config" \
+    env QML_IMPORT_TRACE=1 QT_DEBUG_PLUGINS=1 LD_PRELOAD="$preload" /app/bin/qtdesignstudio -settingspath "$state/config" \
     "$project/standby.qmlproject" "$project/Standby.ui.qml" > "$state/designer.log" 2>&1 || status=$?
 if [ "$status" -ne 124 ]; then
     cat "$state/designer.log" >&2
@@ -168,11 +210,27 @@ for path in "$state/data/QtProject/QtDesignStudio/source_path_v1.db" \
         exit 1
     fi
 done
-if grep -E 'openat\(.*\.var/app/io\.qt\.qtdesignstudio/(data|config|cache)/' "$state/trace" >/dev/null \
+if grep -E 'openat\(.*\.var/app/io\.qt\.qtdesignstudio/(data|config|cache|\.local/state)/' "$state/trace" >/dev/null \
     || grep -F 'Skipping node with unknown type' "$state/designer.log" >/dev/null; then
     cat "$state/designer.log" >&2
     echo "Designer isolation or type resolution failed; state: $state" >&2
     exit 1
+fi
+if [ "$QT_QUICK_CONTROLS_STYLE" = org.kde.desktop ]; then
+    for type in CheckBox Button ComboBox; do
+        if ! grep -E "Debug: resolveType: .*Standby\\.ui\\.qml \"Controls\\.$type\".*org/kde/desktop/$type\\.qml" "$state/designer.log" >/dev/null; then
+            echo "Could not verify Puppet KDE style resolution for $type; state: $state" >&2
+            exit 1
+        fi
+    done
+    echo "Verified Puppet KDE Controls type resolution"
+fi
+if [ "$kde_platform" = true ]; then
+    if ! grep -E 'Debug:.*KDEPlasmaPlatformTheme6\.so" loaded library' "$state/designer.log" >/dev/null; then
+        echo "Could not verify Puppet KDE platform plugin loading; state: $state" >&2
+        exit 1
+    fi
+    echo "Verified Puppet KDE platform plugin loading"
 fi
 if [ "$palette" = true ]; then
     if ! grep -F "$state/designer/native.metainfo" "$state/trace" >/dev/null; then
