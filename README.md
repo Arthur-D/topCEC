@@ -248,8 +248,9 @@ topCEC is licensed under [GPL-3.0-or-later](LICENSE). See
 Overview → Application contains **Show tray icon** (on by default) and
 **Start at login** (off by default). These are GUI preferences, separate from
 the host service configuration. With a system tray available, closing the
-window leaves topCEC in the tray; click the icon or choose **Show topCEC** to
-restore it, and use **Quit topCEC** to exit. With the tray disabled or unavailable,
+window leaves topCEC in the tray. Click the icon to show or hide the window
+(a minimized window is restored). The menu offers **Show topCEC** to restore it
+and **Quit topCEC** to exit. With the tray disabled or unavailable,
 closing the window exits the GUI. Quitting the GUI does not stop the host service.
 
 Login startup launches the GUI with `--background`, hiding the window only when

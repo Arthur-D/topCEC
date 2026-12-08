@@ -337,8 +337,14 @@ class TrayController(QObject):
 
     def activate(self, reason):
         from PySide6.QtWidgets import QSystemTrayIcon
-        if reason in (QSystemTrayIcon.ActivationReason.Trigger,
-                      QSystemTrayIcon.ActivationReason.DoubleClick):
+        from PySide6.QtCore import Qt
+        # A double-click may follow Trigger; handling both would toggle twice.
+        if reason != QSystemTrayIcon.ActivationReason.Trigger:
+            return
+        if (self.window.isVisible()
+                and self.window.windowState() != Qt.WindowState.WindowMinimized):
+            self.window.hide()
+        else:
             self.show()
 
     def quit(self):
