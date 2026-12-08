@@ -3,7 +3,8 @@
 The project uses the Kirigami Heading, FormCard and FormSwitchDelegate from
 the `io.qt.qtdesignstudio` Flatpak; it does not use the topCEC backend.
 Interactive rendering of all three was confirmed in Design Studio 4.8.2.
-This does not establish property editing or Components palette registration.
+Heading's text editing was also confirmed; Components palette registration
+remains unverified.
 
 Run from this worktree, either on the host or in Qt Creator's Flatpak:
 
@@ -31,16 +32,17 @@ the links without starting Designer.
 
 On this system, start the project with this launcher rather than opening it
 through `/home/arthur/...`: the launcher resolves the physical `/var/home/...`
-path. Isolated editor-model tests eliminated the reported platform and forms
-diagnostics with that path; interactive confirmation is still needed. Close
-the earlier project normally before testing the recovered copy.
+path. Both the platform import warning and Heading text editing were
+confirmed fixed interactively with this launcher.
 
 For interactive testing, open `NativeOverview.ui.qml` in **Design > 2D**.
 Check that all three components render and appear in Navigator. In Properties,
 try editing the Heading's `text`, the FormCard's `maximumWidth`, and the
 switch's `text` and `checked`, confirming each change in QML and on the
 canvas where applicable. Record missing or ineffective fields and warnings;
-undo trial edits. Test Components palette discovery separately.
+undo trial edits. A separate disposable interactive palette experiment is
+described in [diagnostics/README.md](diagnostics/README.md); it does not
+change this launcher or the original project.
 
 The [unfiled upstream report](upstream/BUG-REPORT.md) and its minimal
 reproduction are preserved for review. `earlier-projects/` contains the

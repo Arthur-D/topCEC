@@ -124,13 +124,85 @@ resolves icon paths relative to the metadata file and currently ignores its
 `version` field. An indexed annotation alone does **not** prove an entry is
 visible, an icon is rendered, or a drop creates a valid native node.
 
-Consequently, a maintainable project-local native palette registration has
-not yet been demonstrated for this build. The private interposition depends
-on the exact Qt Creator and Qt ABI and is unsuitable for normal use or
-Flatpak updates. A supported annotation-root extension or an upstream change
-to discover project-local annotations is needed before treating this as a
-solution; neither is established here. Preserve the current canonical
-launcher for native rendering and property editing.
+### Interactive native palette test
+
+Run this exact command from a terminal on the host or inside Qt Creator:
+
+```sh
+sh /home/arthur/Programs/copilot-worktrees/topCEC/native-kirigami-design-studio/tools/design-studio-native/diagnostics/run-palette.sh interactive
+```
+
+The script prints the temporary `repro.qmlproject` path and isolated state
+directory, then opens a **copy** of `NativeOverview.ui.qml` in a separate
+Designer instance. It uses the installed Flatpak permissions, creates no
+additional filesystem grants, and does not alter the original project,
+autosave, normal launcher or runtime. The QML overlay links to the current
+runtime. If Designer fails to start, its errors remain visible in the
+terminal.
+
+1. In Design > 2D, find the `Native Kirigami Test` category under the
+   Kirigami and Kirigami Addons imports (also check unimported components).
+   Record whether all three named entries and their placeholder icons appear.
+2. Drag **Native Kirigami Heading** onto the canvas and **Native Form Card**
+   into the layout; drag **Native Form Switch** inside the card. Record any
+   rejected drop or warning.
+3. Check Navigator, rendering and generated QML: the created objects should
+   resolve to native Heading, FormCard and FormSwitchDelegate, not unrelated
+   items. Confirm the Heading and switch text defaults, then edit their
+   `text` and the switch's `checked` property. Record generated imports and
+   any errors, including errors after saving and reopening the copied file.
+
+The hook temporarily interposes the exported private
+`ProjectStorageUpdater::update` function and appends the copied project's
+`designer/` directory to its annotation roots. It leaves the bundled roots
+intact and does not patch executable or runtime files. Closing the diagnostic
+Designer process removes the intervention; its separate copied project and
+state remain in the printed ignored `diagnostics/runs/` directory so test
+edits can be inspected or the specific directory removed later. The ordinary
+launcher never loads the hook. The script refuses an unrecognized app or
+runtime commit and verifies the tested Qt Core and Designer Core hashes; this
+is a precaution, not a stability guarantee. A Flatpak update deliberately
+blocks the diagnostic until the ABI is re-investigated. The exact interactive
+launch path was exercised headlessly under `strace`, which verified isolated
+state paths and all three stored annotations; only a human interactive test
+can establish visibility, rendering and drag-and-drop.
+
+### Project-local native-derived components
+
+The separate `wrappers` experiment adds three plain QML subclasses whose
+roots are the native Heading, FormCard and FormSwitchDelegate. With no
+interposition, project storage indexed each wrapper as a local directory
+export with the expected native prototype; the native types still had no
+palette annotations. This is not a test of palette visibility, dropping,
+rendering or property editing. Dropped wrappers would introduce project
+types, not direct native component declarations.
+
+To inspect this independently, run `sh
+tools/design-studio-native/diagnostics/run-palette.sh interactive-wrappers`
+from the worktree and look for the three `Palette*` types under My Components.
+It opens another disposable project without the hook. This is not a visual
+stand-in or a proposed change to production code.
+
+### Longer-term options
+
+The interposition is useful for a targeted experiment, not a maintainable
+launcher extension: it relies on private C++ object layout and symbol
+interposition, has no ABI guarantee, and must be revalidated after updates.
+The installed Flatpak's `flatpak run --app-path` substitutes the **whole**
+`/app` tree; `--filesystem` exposes host paths but does not overlay a single
+installed item-library directory. There is no identified supported setting
+that redirects only the annotation resource root. An alternate `/app` tree
+would need to track the complete Designer layout and runtime, so it is not
+recommended here; no alternate runtime or persistent permissions were
+installed or tested.
+
+A small upstream change is a cleaner candidate: have
+`QmlDesignerProjectManager::update()` pass a project-local annotation root
+alongside the bundled root, then let the existing updater read it. This is a
+source-level proposal, not a tested patch. Upstream would need to define
+duplicate-type precedence, project trust and file watching/reload behavior,
+and test both palette visibility and drop/import generation. Keep the
+existing native launcher until such a supported mechanism is established.
 
 ## Reproduce
 
@@ -149,7 +221,7 @@ diagnostic lines for other documents do not by themselves prove what is shown
 in `NativeOverview`; use its final `QMLJS_LINK` line.
 
 Run `sh tools/design-studio-native/diagnostics/run-palette.sh baseline`,
-`baseline-alias`, or `injected` for the palette experiments. The alias case
+`baseline-alias`, `injected`, or `wrappers` for the palette experiments. The alias case
 requires `/home` to resolve to `/var/home` for this project. The injected
 experiment uses the private 4.8.2 x86-64 ABI and Qt 6.10.3: do not use it
 with a different Designer build or as an interactive launcher. All three use
