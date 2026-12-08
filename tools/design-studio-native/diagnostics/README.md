@@ -61,12 +61,13 @@ editor diagnostic in the interactive session too.
 
 ## Properties and Components
 
-In an isolated canonical-path Designer project, storage recorded Heading's
-inherited `text`, FormCard's `maximumWidth`, and FormSwitchDelegate's
-inherited `text` and `checked`. The 4.8.2 property editor searches the type's
-prototype chain for panes and can generate a generic editor from metadata.
-Neither observation proves that a particular field is exposed or editable in
-the interactive Properties panel.
+The user confirmed that all three native types render and appear in Navigator,
+that editing Heading's `text` updates the canvas and source, and that its
+`level` and `type` appear under Exposed Custom Properties. This does not yet
+verify editing FormCard or FormSwitchDelegate properties. In an isolated
+canonical-path Designer project, storage recorded Heading's inherited
+`text`, FormCard's `maximumWidth`, and FormSwitchDelegate's inherited `text`
+and `checked`.
 
 The native Components test placed `native.metainfo`, modeled on the
 installed Controls metadata, in the project `designer/` and both module
@@ -79,6 +80,57 @@ supplies the bundled `itemLibrary` directory for type annotations; the
 [updater](https://github.com/qt-creator/qt-creator/blob/6a7efe3cb350ece7c6498d252350c09d50f1ecd8/src/plugins/qmldesigner/libs/designercore/projectstorage/projectstorageupdater.cpp#L929-L945)
 separately scans project-local `designer/` directories for property-editor
 QML files. Do not copy metadata into the installed runtime.
+
+### Palette annotation experiment
+
+The normal canonical-path and `/home` alias experiments both indexed all
+three native types, opened none of the project `native.metainfo` files and
+stored no corresponding item-library annotations. Thus canonicalization
+fixes the observed editor-import warning but did not make these tested
+metadata locations work. Both experiments included the files in the
+`.qmlproject`; an import path or project-file entry alone is not an
+annotation root in the inspected implementation.
+
+The matching 4.8.2
+[project manager update](https://github.com/qt-creator/qt-creator/blob/6a7efe3cb350ece7c6498d252350c09d50f1ecd8/src/plugins/qmldesigner/project/qmldesignerprojectmanager.cpp#L683-L702)
+passes only its bundled resource `qmldesigner/itemLibrary` as the annotation
+root. The
+[annotation updater](https://github.com/qt-creator/qt-creator/blob/6a7efe3cb350ece7c6498d252350c09d50f1ecd8/src/plugins/qmldesigner/libs/designercore/projectstorage/projectstorageupdater.cpp#L1085-L1131)
+recursively scans those roots for `*.metainfo`. The installed Qt Quick
+Controls metadata lives there; the module-local `designer/` directories used
+in the earlier test are not added to that list. `QDS_QML_IMPORT_OVERRIDE`
+changes the QML import override path, not this separate annotation-root
+argument. No supported project-local annotation-root setting was found in
+the inspected path.
+
+To isolate the root-path question, a **diagnostic-only**, private-ABI
+interposition appends the temporary project's `designer/` directory to the
+existing root list without modifying the installed files or replacing the
+normal launcher. In a fresh traced run, Designer opened that file and attached
+three nonempty item-library annotations to the correct native type IDs.
+The database contains the expected names, categories, required imports,
+tooltips, text defaults and readable icon paths. The test symlinks the
+installed Controls label, frame and switch icons as placeholders; they are
+not proposed as final Kirigami artwork. Heading's candidate `requiredImport`
+is the already-imported umbrella module, while its annotated type remains
+`org.kde.kirigami.controls.Heading`. The actual effects of this choice on
+drag-and-drop and generated imports have not been verified.
+
+The [Components model](https://github.com/qt-creator/qt-creator/blob/6a7efe3cb350ece7c6498d252350c09d50f1ecd8/src/plugins/qmldesigner/components/itemlibrary/itemlibrarymodel.cpp#L434-L530)
+retrieves these annotations, checks the resolved type and `QtQuick.Item`
+ancestry or visibility hint, and groups entries by required import and
+category. The [annotation reader](https://github.com/qt-creator/qt-creator/blob/6a7efe3cb350ece7c6498d252350c09d50f1ecd8/src/plugins/qmldesigner/libs/designercore/projectstorage/typeannotationreader.cpp#L242-L288)
+resolves icon paths relative to the metadata file and currently ignores its
+`version` field. An indexed annotation alone does **not** prove an entry is
+visible, an icon is rendered, or a drop creates a valid native node.
+
+Consequently, a maintainable project-local native palette registration has
+not yet been demonstrated for this build. The private interposition depends
+on the exact Qt Creator and Qt ABI and is unsuitable for normal use or
+Flatpak updates. A supported annotation-root extension or an upstream change
+to discover project-local annotations is needed before treating this as a
+solution; neither is established here. Preserve the current canonical
+launcher for native rendering and property editing.
 
 ## Reproduce
 
@@ -96,9 +148,14 @@ lookups without modifying them. It is not loaded by the normal launcher.
 diagnostic lines for other documents do not by themselves prove what is shown
 in `NativeOverview`; use its final `QMLJS_LINK` line.
 
-Run `sh tools/design-studio-native/diagnostics/run-palette.sh` for the
-separate metainfo and property-storage experiment. Neither test proves
-graphical rendering or interactive property editing.
+Run `sh tools/design-studio-native/diagnostics/run-palette.sh baseline`,
+`baseline-alias`, or `injected` for the palette experiments. The alias case
+requires `/home` to resolve to `/var/home` for this project. The injected
+experiment uses the private 4.8.2 x86-64 ABI and Qt 6.10.3: do not use it
+with a different Designer build or as an interactive launcher. All three use
+fresh isolated HOME, XDG data/config/cache and settings; `strace` checks the
+opened state paths and the script verifies native exports and annotation
+results. These diagnostics do not prove interactive palette behavior.
 
 The project diagnostics above were traced for isolation. A separate
 `qtdesignstudio -help` invocation used fresh isolated HOME, XDG and settings

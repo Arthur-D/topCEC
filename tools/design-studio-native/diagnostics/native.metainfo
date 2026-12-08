@@ -5,8 +5,10 @@ MetaInfo {
         ItemLibraryEntry {
             name: "Native Kirigami Heading"
             category: "Native Kirigami Test"
+            libraryIcon: "images/label-icon.png"
             version: "2.0"
-            requiredImport: "org.kde.kirigami.controls"
+            requiredImport: "org.kde.kirigami"
+            toolTip: qsTr("A native Kirigami heading.")
             Property { name: "text"; type: "binding"; value: "qsTr(\"Native heading\")" }
         }
     }
@@ -17,8 +19,10 @@ MetaInfo {
         ItemLibraryEntry {
             name: "Native Form Card"
             category: "Native Kirigami Test"
+            libraryIcon: "images/frame-icon.png"
             version: "1.0"
             requiredImport: "org.kde.kirigamiaddons.formcard"
+            toolTip: qsTr("A native Kirigami form card.")
         }
     }
 
@@ -28,8 +32,10 @@ MetaInfo {
         ItemLibraryEntry {
             name: "Native Form Switch"
             category: "Native Kirigami Test"
+            libraryIcon: "images/switch-icon.png"
             version: "1.0"
             requiredImport: "org.kde.kirigamiaddons.formcard"
+            toolTip: qsTr("A native Kirigami form switch.")
             Property { name: "text"; type: "binding"; value: "qsTr(\"Native switch\")" }
         }
     }
