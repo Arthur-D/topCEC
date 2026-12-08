@@ -35,6 +35,30 @@ def chromium_extension_payload():
 
 
 class UserPackagingChecks(unittest.TestCase):
+    def test_flatpak_tray_permissions_and_finish_arguments(self):
+        manifest = (ROOT / 'net.local.topcec.yml').read_text()
+        finish = manifest.split('finish-args:\n', 1)[1].split('modules:', 1)[0]
+        arguments = [line.strip()[2:] for line in finish.splitlines()
+                     if line.strip().startswith('- ')]
+        self.assertIn('--talk-name=org.kde.StatusNotifierWatcher', arguments)
+        # Qt 6.11 registers the tray through its unique connection, not a
+        # well-known StatusNotifierItem service; no own-name grant is needed.
+        self.assertFalse(any(arg.startswith('--own-name=') for arg in arguments))
+        flatpak = shutil.which('flatpak')
+        if not flatpak:
+            self.skipTest('flatpak is needed to validate build-finish arguments')
+        with tempfile.TemporaryDirectory() as temporary:
+            build = Path(temporary)
+            (build / 'files').mkdir()
+            (build / 'metadata').write_text(
+                '[Application]\nname=net.local.topcec\n'
+                'runtime=org.kde.Platform/x86_64/6.11\n'
+                'sdk=org.kde.Sdk/x86_64/6.11\n')
+            result = subprocess.run(
+                [flatpak, 'build-finish', '--command=topcec-gui',
+                 *arguments, str(build)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     @staticmethod
     def copy_flatpak_checkout(root, name='checkout'):
         checkout = root / name
