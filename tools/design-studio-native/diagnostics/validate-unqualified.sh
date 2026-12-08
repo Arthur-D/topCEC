@@ -35,7 +35,8 @@ export GSETTINGS_BACKEND=memory QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=softw
 export DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent
 
 lint_status=0
-qmllint --ignore-settings -W 0 -I "$project" "$project/NativeOverview.ui.qml" || lint_status=$?
+qmllint --ignore-settings -W 0 -I "$project" -I /app/lib/qml \
+    "$project/NativeOverview.ui.qml" || lint_status=$?
 runtime_status=0
 timeout 20s qml -I "$project" "$project/SavedDocumentProbe.qml" || runtime_status=$?
 printf 'Evidence copy: %s\nLint status: %s; runtime status: %s\n' \

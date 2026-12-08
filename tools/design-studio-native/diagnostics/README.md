@@ -182,6 +182,19 @@ Designer canvas rendering, property editing or a palette-generated file.
 Templates still contain qualified imports; this experiment tests whether the
 destination's unqualified imports make the generated unqualified names work.
 
+In the interactive experiment the user initially saw a prohibited-drop
+cursor, then reported that dropping worked. The saved file contains direct
+unqualified Heading, FormCard and FormSwitchDelegate declarations, with no
+added Kirigami aliases. An exact snapshot is
+`evidence/UnqualifiedPaletteDrop.ui.qml`. Strict lint and a fresh QML engine
+load pass with the Flatpak's `/app/lib/qml` also on the lint path: the user
+added a Designer RectangleItem, which brought in QtQuick.Studio imports.
+Those Studio modules are not necessarily available outside Design Studio.
+In a fresh isolated Designer launched directly on a copy of the snapshot, the
+user reported the three dropped components and native property editing
+seemed to work. A card and switch were dropped separately; inserting and
+stacking multiple delegates inside the new card remains unverified.
+
 The script also compares distinct indexed type IDs for QtQuick, Layouts,
 Controls Basic (the installed default style), Kirigami and its qmldir
 re-exports, and FormCard. It found `Action`, `ApplicationWindow`, `Dialog`
@@ -214,9 +227,16 @@ the previous experiment. Keep the printed project path:
 2. Edit the new Heading's `text` and `level`, and the switch's `text` and
    `checked`; confirm the canvas, Navigator and source update. Note any
    import changes and unexpected controls.
-3. Save, close and reopen **that copied project** in Designer. Confirm the
-   dropped components render and remain editable, and that declarations and
-   imports resolve without errors. Keep the saved copy unchanged as evidence.
+3. Save the copy. To check a fresh Designer session without switching
+   projects within a running process, close that diagnostic instance and
+   launch a new disposable copy of the saved file:
+
+   ```sh
+   sh /home/arthur/Programs/copilot-worktrees/topCEC/native-kirigami-design-studio/tools/design-studio-native/diagnostics/run-palette.sh interactive-unqualified-reopen /path/printed/by/launcher/project/NativeOverview.ui.qml
+   ```
+
+   Confirm the drops render and remain editable, and imports resolve without
+   errors. The source saved file is copied, not edited.
 4. On the host or in Qt Creator, run this with the printed saved file path:
 
    ```sh
@@ -228,6 +248,16 @@ then runs strict lint and loads the copy in a fresh QML engine. It does not
 reopen Designer or prove visual rendering; retain its output and the original
 saved path. Runtime loading without warnings is not a substitute for
 checking the actual generated types and edited values.
+
+Opening another diagnostic project in an already running diagnostic Designer
+process caused an abort for the user, with `ExportedTypeCannotBeInserted
+{AboutComponent}` and a subsequent vector bounds assertion. The cause is not
+established. Do not infer this crash was caused by unqualified imports or the
+hook; avoid the project-switch procedure. A fresh isolated headless launch of
+the saved snapshot stayed running for the test timeout, and the fresh
+interactive copy was usable. Separately, warnings shown in a regular Designer
+window referred to the older `palette-interactive.RWj81A` project, not the
+new unqualified test; they do not establish its reopen result.
 
 ### Interactive native palette test
 

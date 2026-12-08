@@ -4,21 +4,37 @@ set -eu
 base=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 if [ "${1:-}" != "--inside-flatpak" ]; then
     mode=${1:-baseline}
-    case "$mode" in baseline|baseline-alias|injected|interactive|unqualified|interactive-unqualified|wrappers|interactive-wrappers|alias-repro) ;; *)
-        echo "Usage: sh $0 [baseline|baseline-alias|injected|interactive|unqualified|interactive-unqualified|wrappers|interactive-wrappers|alias-repro]" >&2
+    case "$mode" in baseline|baseline-alias|injected|interactive|unqualified|interactive-unqualified|unqualified-reopen|interactive-unqualified-reopen|wrappers|interactive-wrappers|alias-repro) ;; *)
+        echo "Usage: sh $0 [baseline|baseline-alias|injected|interactive|unqualified|interactive-unqualified|unqualified-reopen|interactive-unqualified-reopen|wrappers|interactive-wrappers|alias-repro] [saved QML for reopen]" >&2
         exit 2
         ;; esac
-    if [ "$#" -gt 1 ]; then echo "Specify at most one experiment" >&2; exit 2; fi
+    saved=
+    case "$mode" in
+        unqualified-reopen|interactive-unqualified-reopen)
+            if [ "$#" -ne 2 ]; then echo "Specify the saved QML file to copy" >&2; exit 2; fi
+            saved=$(realpath -e -- "$2")
+            if [ ! -f "$saved" ]; then echo "Saved QML is not a file: $saved" >&2; exit 2; fi
+            ;;
+        *) if [ "$#" -gt 1 ]; then echo "Specify at most one experiment" >&2; exit 2; fi ;;
+    esac
     if [ -f /.flatpak-info ]; then
+        if [ -n "$saved" ]; then
+            exec flatpak-spawn --host flatpak run --command=sh io.qt.qtdesignstudio \
+                "$base/diagnostics/run-palette.sh" --inside-flatpak "$mode" "$saved"
+        fi
         exec flatpak-spawn --host flatpak run --command=sh io.qt.qtdesignstudio \
             "$base/diagnostics/run-palette.sh" --inside-flatpak "$mode"
+    fi
+    if [ -n "$saved" ]; then
+        exec flatpak run --command=sh io.qt.qtdesignstudio \
+            "$base/diagnostics/run-palette.sh" --inside-flatpak "$mode" "$saved"
     fi
     exec flatpak run --command=sh io.qt.qtdesignstudio \
         "$base/diagnostics/run-palette.sh" --inside-flatpak "$mode"
 fi
 
 mode=${2:-}
-case "$mode" in baseline|baseline-alias|injected|interactive|unqualified|interactive-unqualified|wrappers|interactive-wrappers|alias-repro) ;; *) echo "Invalid experiment: $mode" >&2; exit 2 ;; esac
+case "$mode" in baseline|baseline-alias|injected|interactive|unqualified|interactive-unqualified|unqualified-reopen|interactive-unqualified-reopen|wrappers|interactive-wrappers|alias-repro) ;; *) echo "Invalid experiment: $mode" >&2; exit 2 ;; esac
 mkdir -p "$base/diagnostics/runs"
 run=$(mktemp -d "$base/diagnostics/runs/palette-$mode.XXXXXX")
 project="$run/project"
@@ -26,6 +42,11 @@ mkdir -p "$project/org/kde/kirigami/controls/designer" \
     "$project/org/kde/kirigamiaddons/formcard/designer" "$project/designer" \
     "$run/home" "$run/data" "$run/config" "$run/cache"
 cp "$base/project/"*.qml "$base/project/repro.qmlproject" "$project/"
+if [ "$mode" = unqualified-reopen ] || [ "$mode" = interactive-unqualified-reopen ]; then
+    if [ "$#" -ne 3 ] || [ ! -f "$3" ]; then echo "Saved QML file is required" >&2; exit 2; fi
+    cp "$3" "$project/NativeOverview.ui.qml"
+    cmp "$3" "$project/NativeOverview.ui.qml"
+fi
 if [ "$mode" = unqualified ] || [ "$mode" = interactive-unqualified ]; then
     for import in 'import QtQuick' 'import org.kde.kirigami as Kirigami' \
         'import org.kde.kirigamiaddons.formcard as FormCard'; do
@@ -73,7 +94,7 @@ export HOME="$run/home" XDG_DATA_HOME="$run/data"
 export XDG_CONFIG_HOME="$run/config" XDG_CACHE_HOME="$run/cache"
 export GSETTINGS_BACKEND=memory QDS_STORE_PROJECTSTORAGE_IN_PROJECT=1
 preload=
-if [ "$mode" = injected ] || [ "$mode" = interactive ] || [ "$mode" = unqualified ] || [ "$mode" = interactive-unqualified ]; then
+if [ "$mode" = injected ] || [ "$mode" = interactive ] || [ "$mode" = unqualified ] || [ "$mode" = interactive-unqualified ] || [ "$mode" = unqualified-reopen ] || [ "$mode" = interactive-unqualified-reopen ]; then
     core=/app/lib/qtcreator/libQmlDesignerCore.so.4.8.2
     expected_core=143cd4e8f3ad6be721f7c877d02610ca955936d74b79d117711598ce215efcf0
     qt_core="$(qtpaths6 --query QT_INSTALL_LIBS)/libQt6Core.so.6"
@@ -91,9 +112,9 @@ if [ "$mode" = injected ] || [ "$mode" = interactive ] || [ "$mode" = unqualifie
     export PALETTE_DIAGNOSTIC_ROOT="$project/designer"
     preload="$run/palette-observer.so"
 fi
-if [ "$mode" = interactive ] || [ "$mode" = interactive-unqualified ] || [ "$mode" = interactive-wrappers ]; then
+if [ "$mode" = interactive ] || [ "$mode" = interactive-unqualified ] || [ "$mode" = interactive-unqualified-reopen ] || [ "$mode" = interactive-wrappers ]; then
     printf 'Temporary project: %s/repro.qmlproject\nIsolated state: %s\n' "$project" "$run"
-    if [ "$mode" = interactive ] || [ "$mode" = interactive-unqualified ]; then
+    if [ "$mode" = interactive ] || [ "$mode" = interactive-unqualified ] || [ "$mode" = interactive-unqualified-reopen ]; then
         printf 'Close this Designer instance to end the diagnostic intervention.\n'
     fi
     exec env LD_PRELOAD="$preload" /app/bin/qtdesignstudio -settingspath "$run/config" \
@@ -161,7 +182,7 @@ if grep -E 'openat\(.*\.var/app/io\.qt\.qtdesignstudio/(data|config|cache)/' "$r
     echo "Shared Designer state was accessed" >&2
     exit 1
 fi
-if [ "$mode" = injected ] || [ "$mode" = unqualified ]; then
+if [ "$mode" = injected ] || [ "$mode" = unqualified ] || [ "$mode" = unqualified-reopen ]; then
     if ! grep -F "Palette diagnostic annotation root: $project/designer" "$run/designer.log" >/dev/null \
         || ! grep -F "$project/designer/native.metainfo" "$run/trace" >/dev/null; then
         echo "Injected metadata was not consumed; evidence: $run" >&2
@@ -190,7 +211,7 @@ annotations=$(sqlite3 -readonly "$database" \
          OR (m.name='org.kde.kirigamiaddons.formcard' AND e.name IN ('FormCard','FormSwitchDelegate')))
        AND a.itemLibrary IS NOT NULL AND a.itemLibrary != '';")
 expected=0
-if [ "$mode" = injected ] || [ "$mode" = unqualified ]; then expected=3; fi
+if [ "$mode" = injected ] || [ "$mode" = unqualified ] || [ "$mode" = unqualified-reopen ]; then expected=3; fi
 if [ "$annotations" -ne "$expected" ]; then
     echo "Expected $expected native annotations, found $annotations; evidence: $run" >&2
     exit 1
@@ -211,7 +232,7 @@ if [ "$mode" = wrappers ]; then
     fi
     echo "Indexed three project-local wrappers with native prototypes."
 fi
-if [ "$mode" = injected ] || [ "$mode" = unqualified ]; then
+if [ "$mode" = injected ] || [ "$mode" = unqualified ] || [ "$mode" = unqualified-reopen ]; then
     valid=$(sqlite3 -readonly "$database" \
         "ATTACH DATABASE 'file:$modules?mode=ro' AS mods;
          SELECT count(DISTINCT e.typeId) FROM exportedTypeNames e JOIN mods.modules m ON m.moduleId=e.moduleId
@@ -254,8 +275,8 @@ if [ "$mode" = injected ] || [ "$mode" = unqualified ]; then
     done
     timeout 20s qml -I "$project" "$base/diagnostics/PaletteSizingProbe.qml"
 fi
-if [ "$mode" = unqualified ]; then
-    qmllint --ignore-settings -W 0 -I "$project" "$project/NativeOverview.ui.qml"
+if [ "$mode" = unqualified ] || [ "$mode" = unqualified-reopen ]; then
+    qmllint --ignore-settings -W 0 -I "$project" -I /app/lib/qml "$project/NativeOverview.ui.qml"
     cp "$base/diagnostics/UnqualifiedProbe.qml" "$project/UnqualifiedProbe.qml"
     timeout 20s qml -I "$project" "$project/UnqualifiedProbe.qml"
     printf 'Distinct exported type collisions (including the Controls Basic default style):\n'

@@ -4,8 +4,9 @@ The project uses the Kirigami Heading, FormCard and FormSwitchDelegate from
 the `io.qt.qtdesignstudio` Flatpak; it does not use the topCEC backend.
 Interactive rendering of all three was confirmed in Design Studio 4.8.2.
 Heading's text editing was also confirmed. A separate diagnostic hook made
-three native entries visible and draggable, but the saved drop result was not
-valid QML; see `diagnostics/README.md` before using that experiment.
+three native entries visible and draggable. Saved drops failed with qualified
+imports; an unqualified-import experiment succeeded with important namespace
+and hook limitations. See `diagnostics/README.md` before using it.
 
 Run from this worktree, either on the host or in Qt Creator's Flatpak:
 

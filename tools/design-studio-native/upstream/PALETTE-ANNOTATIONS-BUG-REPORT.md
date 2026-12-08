@@ -31,31 +31,9 @@ The user confirmed that the **original three** metadata entries appeared in
 Components, could be dropped, appeared in Navigator, rendered, and exposed
 native properties in the live Designer session.
 
-The saved result, preserved as
-`../diagnostics/evidence/InitialPaletteDrop.ui.qml`, reveals a **separate
-drop/import bug**: the file imports Kirigami and FormCard only as aliases,
-but the drop creates unqualified `Heading`, `FormCard` and
-`FormSwitchDelegate`. `qmllint` reports all three unresolved; a fresh QML
-runtime fails with an unresolved dropped type (the first reported type varies
-between runs). Live
-canvas rendering did not establish that the generated document was valid.
-This defect is not fixed by the annotation-root patch.
-
-An interactive repeat using native `QmlSource` templates with the same
-qualified aliases also produced unqualified declarations and unknown
-components after reopen. The second exact saved result is
-`../diagnostics/evidence/TemplatePaletteDrop.ui.qml`. Template defaults did
-affect the generated properties, including the card's size.
-
-In the matching source, `ReadingContext::lookup` retains the qualified AST
-type and `ModelMerger::createNodeFromNode` copies it. But
-[`QmlTextGenerator::toQml`](https://github.com/qt-creator/qt-creator/blob/6a7efe3cb350ece7c6498d252350c09d50f1ecd8/src/plugins/qmldesigner/libs/designercore/rewriter/qmltextgenerator.cpp#L185-L219)
-interprets the prefix of `Kirigami.Heading` as an import URL or file and,
-when no import matches, emits only `Heading`. Separately,
-`ModelMerger::insertModel` asks `hasImport` to ignore aliases, so a template
-and destination using different aliases need explicit reconciliation even
-after the generator is corrected. Test same and different aliases, alias
-collisions, nested components and unaliased imports through save and reopen.
+The [separate alias-handling report](PALETTE-ALIASES-BUG-REPORT.md) covers
+invalid saved drops when modules are imported under aliases. That issue is
+independent of annotation discovery and is not fixed by this draft patch.
 
 ## Expected and actual
 
