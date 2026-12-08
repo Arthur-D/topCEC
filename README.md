@@ -242,3 +242,21 @@ separately.
 topCEC is licensed under [GPL-3.0-or-later](LICENSE). See
 [Packaging](PACKAGING.md) for builds and tests, and
 [Provenance](PROVENANCE.md) for the source history and licensing scope.
+
+### Application tray and login startup
+
+Overview → Application contains **Show tray icon** (on by default) and
+**Start at login** (off by default). These are GUI preferences, separate from
+the host service configuration. With a system tray available, closing the
+window leaves topCEC in the tray; click the icon or choose **Show topCEC** to
+restore it, and use **Quit topCEC** to exit. With the tray disabled or unavailable,
+closing the window exits the GUI. Quitting the GUI does not stop the host service.
+
+Login startup launches the GUI with `--background`, hiding the window only when
+the tray is enabled and available. Native installations manage a user XDG
+autostart entry; Flatpak requests autostart through the desktop Background
+portal. The desktop may ask for permission; cancellation or denial preserves the last
+confirmed autostart preference.
+The Flatpak must be rebuilt with the Qt Widgets PySide module for tray support.
+Developer previews simulate these preferences in memory and never create a real
+tray icon or change login startup.

@@ -8,12 +8,12 @@ build-options:
   env:
     LLVM_INSTALL_DIR: /usr/lib/sdk/llvm22
 build-commands:
-  - python3 setup.py build --qtpaths=/usr/bin/qtpaths --ignore-git --parallel=4 --module-subset=Core,Gui,Network,DBus,OpenGL,Qml,Quick --no-qt-tools --flatpak
+  - python3 setup.py build --qtpaths=/usr/bin/qtpaths --ignore-git --parallel=4 --module-subset=Core,Gui,Widgets,Network,DBus,OpenGL,Qml,Quick --no-qt-tools --flatpak
   - python3 create_wheels.py --build-dir ./build/qfp-*-release
   - pip3 install --no-index --no-deps --prefix=/app ./dist/shiboken6-*.whl ./dist/pyside6-*.whl ./dist/pyside6_essentials-*.whl ./dist/pyside6_addons-*.whl
   - install -d /app/share/licenses/pyside
   - install -m 0644 LICENSES/*.txt /app/share/licenses/pyside/
-  - python3 -c "from PySide6 import QtCore, QtDBus, QtGui, QtQml, QtQuick; print('Packaged Qt:', QtCore.qVersion())"
+  - python3 -c "from PySide6 import QtCore, QtDBus, QtGui, QtQml, QtQuick, QtWidgets; print('Packaged Qt:', QtCore.qVersion())"
 sources:
   - type: archive
     url: https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.11.3-src/pyside-setup-everywhere-src-6.11.3.tar.xz

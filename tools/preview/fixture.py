@@ -6,13 +6,14 @@ from PySide6.QtCore import QObject, Property, QUrl, Signal, Slot
 from PySide6.QtGui import QIcon
 
 from configuration import DEFAULT_CONFIG
-from topcec_gui import application_icon, config_from_settings, theme_application_icon
+from topcec_gui import DesktopPreferences, application_icon, config_from_settings, theme_application_icon
 
 
 SCENARIOS = ("normal", "inhibitors", "unavailable", "error")
 
 
 class FixtureBackend(QObject):
+    desktopPreferences = Property(QObject, lambda self: self._desktop_preferences, constant=True)
     changed = Signal()
     appsChanged = Signal()
     equipmentChanged = Signal()
@@ -25,6 +26,7 @@ class FixtureBackend(QObject):
         super().__init__()
         if scenario not in SCENARIOS:
             raise ValueError(f"Unknown preview scenario: {scenario}")
+        self._desktop_preferences = DesktopPreferences(self, memory=True)
         self.scenario = scenario
         self.config = deepcopy(DEFAULT_CONFIG)
         self.config.update(target_output="HDMI-A-1", cec_port="/dev/cec0",

@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 from PySide6.QtCore import (
-    QObject, Property, QProcess, QSettings, QTimer, QStandardPaths, QUrl, Signal, Slot,
+    QObject, Property, QProcess, QSettings, QTimer, QStandardPaths, QUrl, Signal, Slot, SLOT,
 )
 from PySide6.QtDBus import (
     QDBusConnection, QDBusInterface, QDBusMessage, QDBusPendingCallWatcher,
@@ -162,7 +162,203 @@ def config_from_settings(current, values):
     return validate_config(config)
 
 
+class DesktopPreferences(QObject):
+    """GUI-only preferences; preview mode never touches settings or portals."""
+    changed = Signal()
+
+    def __init__(self, parent=None, memory=False):
+        super().__init__(parent)
+        self._memory = memory
+        self._settings = None if memory else QSettings(
+            QSettings.Format.IniFormat, QSettings.Scope.UserScope,
+            APP_ID, 'desktop')
+        self._tray = True if memory else self._settings.value(
+            'trayEnabled', True, type=bool)
+        self._autostart = False if memory else self._settings.value(
+            'autostartEnabled', False, type=bool)
+        self._busy = False
+        self._message = ''
+        self._request_path = ''
+        self._watcher = None
+
+    trayEnabled = Property(bool, lambda self: self._tray, notify=changed)
+    autostartEnabled = Property(bool, lambda self: self._autostart, notify=changed)
+    busy = Property(bool, lambda self: self._busy, notify=changed)
+    message = Property(str, lambda self: self._message, notify=changed)
+
+    def _save(self, key, value):
+        if self._settings is not None:
+            self._settings.setValue(key, value)
+            self._settings.sync()
+            if self._settings.status() != QSettings.Status.NoError:
+                raise OSError('Could not save application preferences.')
+
+    @Slot(bool)
+    def setTrayEnabled(self, enabled):
+        try:
+            self._save('trayEnabled', enabled)
+            self._tray = enabled
+            self._message = ''
+        except OSError as error:
+            self._message = str(error)
+        self.changed.emit()
+
+    @Slot(bool)
+    def setAutostartEnabled(self, enabled):
+        if self._busy:
+            return
+        self._message = ''
+        if self._memory:
+            self._autostart = enabled
+            self.changed.emit()
+            return
+        if Path('/.flatpak-info').exists():
+            self._request_autostart(enabled)
+            return
+        try:
+            directory = Path(QStandardPaths.writableLocation(
+                QStandardPaths.StandardLocation.ConfigLocation)) / 'autostart'
+            path = directory / (APP_ID + '.desktop')
+            if enabled:
+                directory.mkdir(parents=True, exist_ok=True)
+                # The installed launcher is shared by native packages and user installs.
+                import shutil
+                launcher = shutil.which('topcec-gui')
+                if not launcher:
+                    raise OSError('The installed topcec-gui launcher was not found.')
+                # Desktop Entry quoting is not shell quoting.
+                command = launcher.replace('\\', '\\\\').replace(
+                    '"', '\\"').replace('\x60', '\\' + '\x60').replace('$', '\\$').replace('%', '%%')
+                temporary = path.with_suffix('.desktop.tmp')
+                temporary.write_text(
+                    '[Desktop Entry]\nType=Application\nName=topCEC\n'
+                    'Exec="' + command + '" --background\n'
+                    'Icon=net.local.topcec\nTerminal=false\n')
+                temporary.replace(path)
+            else:
+                path.unlink(missing_ok=True)
+            self._save('autostartEnabled', enabled)
+            self._autostart = enabled
+        except OSError as error:
+            self._message = 'Could not change autostart: ' + str(error)
+        self.changed.emit()
+
+    def _request_autostart(self, enabled):
+        import uuid
+        bus = QDBusConnection.sessionBus()
+        token = 'topcec_' + uuid.uuid4().hex
+        sender = bus.baseService().lstrip(':').replace('.', '_')
+        self._request_path = '/org/freedesktop/portal/desktop/request/' + sender + '/' + token
+        if not bus.connect('org.freedesktop.portal.Desktop', self._request_path,
+                           'org.freedesktop.portal.Request', 'Response',
+                           self, SLOT('_autostart_response(uint,QVariantMap)')):
+            self._message = 'Could not listen for the desktop autostart response.'
+            self.changed.emit()
+            return
+        self._busy = True
+        options = {'handle_token': token, 'reason': 'Start topCEC at login',
+                   'autostart': enabled}
+        # A typed string list is necessary for the portal's "as" option.
+        from PySide6.QtDBus import QDBusArgument
+        command = QDBusArgument()
+        command << ['topcec-gui', '--background']
+        options['commandline'] = command
+        request = QDBusMessage.createMethodCall(
+            'org.freedesktop.portal.Desktop', '/org/freedesktop/portal/desktop',
+            'org.freedesktop.portal.Background', 'RequestBackground')
+        request.setArguments(['', options])
+        self._watcher = QDBusPendingCallWatcher(bus.asyncCall(request), self)
+        self._watcher.finished.connect(self._autostart_requested)
+        self.changed.emit()
+
+    def _disconnect_request(self):
+        if self._request_path:
+            QDBusConnection.sessionBus().disconnect(
+                'org.freedesktop.portal.Desktop', self._request_path,
+                'org.freedesktop.portal.Request', 'Response',
+                self, SLOT('_autostart_response(uint,QVariantMap)'))
+            self._request_path = ''
+        self._busy = False
+
+    def _autostart_requested(self, watcher):
+        reply = watcher.reply()
+        watcher.deleteLater()
+        if reply.type() == QDBusMessage.MessageType.ErrorMessage:
+            self._disconnect_request()
+            self._message = 'Could not change autostart: ' + reply.errorMessage()
+            self.changed.emit()
+
+    @Slot('uint', 'QVariantMap')
+    def _autostart_response(self, response, results):
+        self._disconnect_request()
+        if response == 0:
+            try:
+                self._autostart = bool(results.get('autostart', False))
+                self._save('autostartEnabled', self._autostart)
+                self._message = ''
+            except OSError as error:
+                self._message = str(error)
+        else:
+            self._message = 'Autostart permission was cancelled or denied.'
+        self.changed.emit()
+
+
+class TrayController(QObject):
+    """Own the tray and keep a hidden window recoverable."""
+    def __init__(self, app, window, preferences):
+        super().__init__(app)
+        from PySide6.QtWidgets import QMenu, QSystemTrayIcon
+        self.app, self.window, self.preferences = app, window, preferences
+        self._quitting = False
+        self.tray = QSystemTrayIcon(application_icon(), self)
+        self.tray.setToolTip('topCEC')
+        self.menu = QMenu()
+        self.menu.addAction('Show topCEC', self.show)
+        self.menu.addSeparator()
+        self.menu.addAction('Quit topCEC', self.quit)
+        self.tray.setContextMenu(self.menu)
+        self.tray.activated.connect(self.activate)
+        preferences.changed.connect(self.update)
+        window.installEventFilter(self)
+        self.update()
+
+    def update(self):
+        from PySide6.QtWidgets import QSystemTrayIcon
+        self.tray.setVisible(self.preferences.trayEnabled)
+        available = self.preferences.trayEnabled and QSystemTrayIcon.isSystemTrayAvailable()
+        self.app.setQuitOnLastWindowClosed(not available)
+        if not available and not self.window.isVisible():
+            self.show()
+
+    def show(self):
+        self.window.showNormal()
+        self.window.raise_()
+        self.window.requestActivate()
+
+    def activate(self, reason):
+        from PySide6.QtWidgets import QSystemTrayIcon
+        if reason in (QSystemTrayIcon.ActivationReason.Trigger,
+                      QSystemTrayIcon.ActivationReason.DoubleClick):
+            self.show()
+
+    def quit(self):
+        self._quitting = True
+        self.app.quit()
+
+    def eventFilter(self, watched, event):
+        from PySide6.QtCore import QEvent
+        from PySide6.QtWidgets import QSystemTrayIcon
+        if (watched is self.window and event.type() == QEvent.Type.Close
+                and not self._quitting and self.preferences.trayEnabled
+                and QSystemTrayIcon.isSystemTrayAvailable()):
+            event.ignore()
+            self.window.hide()
+            return True
+        return super().eventFilter(watched, event)
+
+
 class GuiBackend(QObject):
+    desktopPreferences = Property(QObject, lambda self: self._desktop_preferences, constant=True)
     changed = Signal()
     appsChanged = Signal()
     equipmentChanged = Signal()
@@ -172,6 +368,7 @@ class GuiBackend(QObject):
 
     def __init__(self, config_path=None, dbus_only=None):
         super().__init__()
+        self._desktop_preferences = DesktopPreferences(self)
         self.dbus_only = (
             os.environ.get('TOPCEC_DBUS_ONLY') == '1'
             if dbus_only is None else bool(dbus_only))
@@ -1512,7 +1709,8 @@ class GuiBackend(QObject):
 
 
 def main():
-    app = QGuiApplication(sys.argv)
+    from PySide6.QtWidgets import QApplication
+    app = QApplication(sys.argv)
     app.setApplicationName('topCEC')
     app.setDesktopFileName(APP_ID)
     app.setWindowIcon(application_icon())
@@ -1523,6 +1721,12 @@ def main():
     engine.load(QUrl.fromLocalFile(str(Path(__file__).with_name('topcec.qml'))))
     if not engine.rootObjects():
         return 2
+    window = engine.rootObjects()[0]
+    tray = TrayController(app, window, backend.desktopPreferences)
+    if '--background' in sys.argv:
+        from PySide6.QtWidgets import QSystemTrayIcon
+        if backend.desktopPreferences.trayEnabled and QSystemTrayIcon.isSystemTrayAvailable():
+            window.hide()
     return app.exec()
 
 
