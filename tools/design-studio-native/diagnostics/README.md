@@ -169,6 +169,66 @@ The user confirmed the inserted card had a reasonable size and one switch
 could be nested in Navigator. Multiple-delegate stacking and the effect of
 the minimum height remain unverified, and the saved QML is invalid.
 
+### Unqualified-import experiment
+
+`sh tools/design-studio-native/diagnostics/run-palette.sh unqualified` makes
+a disposable copy of the test project, changes only that copy to unqualified
+Kirigami and FormCard imports, and additionally imports QtQuick.Controls
+unqualified to exercise the wider namespace. With the guarded annotation
+hook and isolated Designer state, the baseline file passes strict `qmllint`
+and a fresh headless QML engine instantiates native Heading, FormCard and
+FormSwitchDelegate with the expected properties. This does **not** verify
+Designer canvas rendering, property editing or a palette-generated file.
+Templates still contain qualified imports; this experiment tests whether the
+destination's unqualified imports make the generated unqualified names work.
+
+The script also compares distinct indexed type IDs for QtQuick, Layouts,
+Controls Basic (the installed default style), Kirigami and its qmldir
+re-exports, and FormCard. It found `Action`, `ApplicationWindow`, `Dialog`
+and `Page` in both Controls Basic and Kirigami, and `AboutPage` in Kirigami
+and FormCard; other overlaps were `AboutItem`, `InputMethod`, `WheelEvent`
+and `WheelHandler`. This is an indexed-name comparison, not proof of QML
+resolution priority or exhaustive coverage of every Controls style or
+transitive dependency. The three types in the baseline probe resolve and
+instantiate, but adding unqualified modules can change the meaning of other
+names. topCEC already qualifies Controls, Kirigami and FormCard; keeping
+Controls qualified in any prospective designable file reduces collisions.
+Imports are file-local, so such a file can coexist with qualified imports in
+other files. Whether that arrangement is safe and useful for a particular
+file depends on its complete imports, names, generated code and runtime;
+no production conversion is proposed.
+
+For the remaining interactive test, run:
+
+```sh
+sh /home/arthur/Programs/copilot-worktrees/topCEC/native-kirigami-design-studio/tools/design-studio-native/diagnostics/run-palette.sh interactive-unqualified
+```
+
+The printed `repro.qmlproject` is a new copy with fresh isolated settings.
+The installed runtime, original project, autosave and ordinary launcher are
+not modified. The same temporary ABI-specific annotation hook is used as in
+the previous experiment. Keep the printed project path:
+
+1. Confirm the three existing native components render. Drag Heading and
+   FormCard from Components and a FormSwitchDelegate into the new card.
+2. Edit the new Heading's `text` and `level`, and the switch's `text` and
+   `checked`; confirm the canvas, Navigator and source update. Note any
+   import changes and unexpected controls.
+3. Save, close and reopen **that copied project** in Designer. Confirm the
+   dropped components render and remain editable, and that declarations and
+   imports resolve without errors. Keep the saved copy unchanged as evidence.
+4. On the host or in Qt Creator, run this with the printed saved file path:
+
+   ```sh
+   sh /home/arthur/Programs/copilot-worktrees/topCEC/native-kirigami-design-studio/tools/design-studio-native/diagnostics/validate-unqualified.sh /path/printed/by/launcher/project/NativeOverview.ui.qml
+   ```
+
+The validator copies the saved file into a fresh isolated runtime overlay,
+then runs strict lint and loads the copy in a fresh QML engine. It does not
+reopen Designer or prove visual rendering; retain its output and the original
+saved path. Runtime loading without warnings is not a substitute for
+checking the actual generated types and edited values.
+
 ### Interactive native palette test
 
 The following remains a diagnostic only: both tested insertion paths produce
