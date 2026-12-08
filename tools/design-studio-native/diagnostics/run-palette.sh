@@ -4,8 +4,8 @@ set -eu
 base=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 if [ "${1:-}" != "--inside-flatpak" ]; then
     mode=${1:-baseline}
-    case "$mode" in baseline|baseline-alias|injected|interactive|wrappers|interactive-wrappers) ;; *)
-        echo "Usage: sh $0 [baseline|baseline-alias|injected|interactive|wrappers|interactive-wrappers]" >&2
+    case "$mode" in baseline|baseline-alias|injected|interactive|wrappers|interactive-wrappers|alias-repro) ;; *)
+        echo "Usage: sh $0 [baseline|baseline-alias|injected|interactive|wrappers|interactive-wrappers|alias-repro]" >&2
         exit 2
         ;; esac
     if [ "$#" -gt 1 ]; then echo "Specify at most one experiment" >&2; exit 2; fi
@@ -18,7 +18,7 @@ if [ "${1:-}" != "--inside-flatpak" ]; then
 fi
 
 mode=${2:-}
-case "$mode" in baseline|baseline-alias|injected|interactive|wrappers|interactive-wrappers) ;; *) echo "Invalid experiment: $mode" >&2; exit 2 ;; esac
+case "$mode" in baseline|baseline-alias|injected|interactive|wrappers|interactive-wrappers|alias-repro) ;; *) echo "Invalid experiment: $mode" >&2; exit 2 ;; esac
 mkdir -p "$base/diagnostics/runs"
 run=$(mktemp -d "$base/diagnostics/runs/palette-$mode.XXXXXX")
 project="$run/project"
@@ -51,6 +51,8 @@ for module in kirigami kirigamiaddons; do
     cp "$base/diagnostics/native.metainfo" "$project/org/kde/$module/$sub/designer/native.metainfo"
 done
 cp "$base/diagnostics/native.metainfo" "$project/designer/native.metainfo"
+mkdir -p "$project/designer/templates"
+cp "$base/diagnostics/templates/"*.qml "$project/designer/templates/"
 ln -s /app/share/qtcreator/qmldesigner/itemLibrary/images "$project/designer/images"
 
 export HOME="$run/home" XDG_DATA_HOME="$run/data"
@@ -85,6 +87,33 @@ if [ "$mode" = interactive ] || [ "$mode" = interactive-wrappers ]; then
 fi
 export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software
 export DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent
+if [ "$mode" = alias-repro ]; then
+    for evidence in InitialPaletteDrop TemplatePaletteDrop; do
+        cp "$base/diagnostics/evidence/$evidence.ui.qml" "$project/$evidence.ui.qml"
+        status=0
+        qmllint --ignore-settings -W 0 -I "$project" "$project/$evidence.ui.qml" > "$run/$evidence-qmllint.log" 2>&1 || status=$?
+        cat "$run/$evidence-qmllint.log"
+        if [ "$status" -eq 0 ]; then
+            echo "Expected $evidence to fail lint" >&2
+            exit 1
+        fi
+        for type in Heading FormCard FormSwitchDelegate; do
+            if ! grep -F "$type was not found" "$run/$evidence-qmllint.log" >/dev/null; then
+                echo "Missing expected unresolved type diagnostic for $evidence: $type" >&2
+                exit 1
+            fi
+        done
+        status=0
+        qml -I "$project" "$project/$evidence.ui.qml" > "$run/$evidence-qml.log" 2>&1 || status=$?
+        cat "$run/$evidence-qml.log"
+        if [ "$status" -eq 0 ] || ! grep -E '(Heading|FormSwitchDelegate) is not a type|Namespace FormCard cannot be used as a type' "$run/$evidence-qml.log" >/dev/null; then
+            echo "Expected $evidence to fail QML runtime resolution" >&2
+            exit 1
+        fi
+    done
+    echo "Verified both saved alias failures; evidence: $run"
+    exit 0
+fi
 status=0
 launch_project=$project
 if [ "$mode" = baseline-alias ]; then
@@ -171,37 +200,45 @@ fi
 if [ "$mode" = injected ]; then
     valid=$(sqlite3 -readonly "$database" \
         "ATTACH DATABASE 'file:$modules?mode=ro' AS mods;
-         SELECT count(*) FROM exportedTypeNames e JOIN mods.modules m ON m.moduleId=e.moduleId
+         SELECT count(DISTINCT e.typeId) FROM exportedTypeNames e JOIN mods.modules m ON m.moduleId=e.moduleId
          JOIN typeAnnotations a ON a.typeId=e.typeId
-         WHERE json_extract(a.itemLibrary,'\$[0].category')='Native Kirigami Test'
-           AND ((m.name='org.kde.kirigami.controls' AND e.name='Heading'
-                 AND json_extract(a.itemLibrary,'\$[0].name')='Native Kirigami Heading'
+         WHERE json_extract(a.itemLibrary,'\$[0].templatePath')='$project/designer/templates/' || e.name || '.qml'
+           AND json_extract(a.itemLibrary,'\$[0].name') IS NOT NULL
+           AND json_extract(a.itemLibrary,'\$[0].toolTip') IS NOT NULL
+           AND json_extract(a.itemLibrary,'\$[0].iconPath') IS NOT NULL
+           AND ((m.name='org.kde.kirigami.controls' AND e.name IN ('Heading','InlineMessage')
                  AND json_extract(a.itemLibrary,'\$[0].import')='org.kde.kirigami'
-                 AND json_extract(a.itemLibrary,'\$[0].properties[0][0]')='text'
-                 AND json_extract(a.itemLibrary,'\$[0].properties[0][1]')='binding'
-                 AND json_extract(a.itemLibrary,'\$[0].properties[0][2]')='qsTr(\"Native heading\")'
-                 AND json_extract(a.itemLibrary,'\$[0].iconPath')='$project/designer/images/label-icon.png')
-             OR (m.name='org.kde.kirigamiaddons.formcard' AND e.name='FormCard'
-                 AND json_extract(a.itemLibrary,'\$[0].name')='Native Form Card'
+                 AND json_extract(a.itemLibrary,'\$[0].category')='Kirigami')
+             OR (m.name='org.kde.kirigami.primitives' AND e.name='Icon'
+                 AND json_extract(a.itemLibrary,'\$[0].import')='org.kde.kirigami'
+                 AND json_extract(a.itemLibrary,'\$[0].category')='Kirigami')
+             OR (m.name='org.kde.kirigamiaddons.formcard'
+                 AND e.name IN ('FormCard','FormCardPage','FormSwitchDelegate','FormButtonDelegate',
+                                'FormCheckDelegate','FormTextDelegate','FormSpinBoxDelegate','FormDelegateSeparator')
                  AND json_extract(a.itemLibrary,'\$[0].import')='org.kde.kirigamiaddons.formcard'
-                 AND json_extract(a.itemLibrary,'\$[0].iconPath')='$project/designer/images/frame-icon.png')
-             OR (m.name='org.kde.kirigamiaddons.formcard' AND e.name='FormSwitchDelegate'
-                 AND json_extract(a.itemLibrary,'\$[0].name')='Native Form Switch'
-                 AND json_extract(a.itemLibrary,'\$[0].import')='org.kde.kirigamiaddons.formcard'
-                 AND json_extract(a.itemLibrary,'\$[0].properties[0][0]')='text'
-                 AND json_extract(a.itemLibrary,'\$[0].properties[0][1]')='binding'
-                 AND json_extract(a.itemLibrary,'\$[0].properties[0][2]')='qsTr(\"Native switch\")'
-                 AND json_extract(a.itemLibrary,'\$[0].iconPath')='$project/designer/images/switch-icon.png'));")
-    if [ "$valid" -ne 3 ]; then
+                 AND json_extract(a.itemLibrary,'\$[0].category')='Kirigami Forms'));")
+    if [ "$valid" -ne 11 ]; then
         echo "Unexpected annotation fields; evidence: $run" >&2
         exit 1
     fi
-    for icon in label-icon.png frame-icon.png switch-icon.png; do
+    for template in Heading Icon InlineMessage FormCard FormCardPage FormSwitchDelegate \
+        FormButtonDelegate FormCheckDelegate FormTextDelegate FormSpinBoxDelegate FormDelegateSeparator; do
+        if [ ! -r "$project/designer/templates/$template.qml" ]; then
+            echo "Missing diagnostic template: $template" >&2
+            exit 1
+        fi
+    done
+    for icon in label-icon.png image-icon.png frame-icon.png page-icon.png switch-icon.png \
+        button-icon.png checkbox-icon.png text-icon.png spinbox-icon.png line-particle-24px.png; do
         if [ ! -r "$project/designer/images/$icon" ]; then
             echo "Missing diagnostic icon: $icon" >&2
             exit 1
         fi
     done
+    for template in "$project/designer/templates/"*.qml; do
+        qmllint --ignore-settings -W 0 -I "$project" "$template"
+    done
+    timeout 20s qml -I "$project" "$base/diagnostics/PaletteSizingProbe.qml"
 fi
 printf 'Evidence: %s\n' "$run"
 printf 'Project metainfo file opens:\n'

@@ -107,26 +107,72 @@ To isolate the root-path question, a **diagnostic-only**, private-ABI
 interposition appends the temporary project's `designer/` directory to the
 existing root list without modifying the installed files or replacing the
 normal launcher. In a fresh traced run, Designer opened that file and attached
-three nonempty item-library annotations to the correct native type IDs.
-The database contains the expected names, categories, required imports,
-tooltips, text defaults and readable icon paths. The test symlinks the
-installed Controls label, frame and switch icons as placeholders; they are
-not proposed as final Kirigami artwork. Heading's candidate `requiredImport`
-is the already-imported umbrella module, while its annotated type remains
-`org.kde.kirigami.controls.Heading`. The actual effects of this choice on
-drag-and-drop and generated imports have not been verified.
+annotations to the native type IDs. The current metadata covers Heading,
+Icon, InlineMessage, FormCard, FormCardPage, FormSwitchDelegate,
+FormButtonDelegate, FormCheckDelegate, FormTextDelegate,
+FormSpinBoxDelegate and FormDelegateSeparator. These cover the visual native
+types used by topCEC, plus the previously tested switch. The nonvisual
+Action, application-root ApplicationWindow and contextual GlobalDrawer are
+not exposed as arbitrary canvas items. The test reuses installed Controls
+icons; they are placeholders, not final Kirigami artwork.
 
 The [Components model](https://github.com/qt-creator/qt-creator/blob/6a7efe3cb350ece7c6498d252350c09d50f1ecd8/src/plugins/qmldesigner/components/itemlibrary/itemlibrarymodel.cpp#L434-L530)
 retrieves these annotations, checks the resolved type and `QtQuick.Item`
 ancestry or visibility hint, and groups entries by required import and
 category. The [annotation reader](https://github.com/qt-creator/qt-creator/blob/6a7efe3cb350ece7c6498d252350c09d50f1ecd8/src/plugins/qmldesigner/libs/designercore/projectstorage/typeannotationreader.cpp#L242-L288)
 resolves icon paths relative to the metadata file and currently ignores its
-`version` field. An indexed annotation alone does **not** prove an entry is
-visible, an icon is rendered, or a drop creates a valid native node.
+`version` field. An indexed annotation alone does not prove a drop creates
+valid QML.
+
+The user confirmed that the original Heading, FormCard and switch entries
+were visible, draggable, rendered and exposed native properties in Designer.
+After the user saved the result, however, the newly inserted declarations were
+unqualified `Heading`, `FormCard` and `FormSwitchDelegate`, despite the
+document having only aliased Kirigami imports. `qmllint` reports all three
+unresolved, and a fresh isolated QML runtime fails to load the file (reporting
+an unresolved dropped type in observed runs). The exact saved file is preserved at
+`evidence/InitialPaletteDrop.ui.qml`; the original interactive file and
+user changes were not altered. Thus the original palette drops are **not
+valid reusable QML**, even though they rendered in the open session.
+
+The user tested native-root `QmlSource` templates using the same aliases in
+a second disposable project. The templates influenced the inserted
+properties, but the saved declarations were again unqualified and reopened
+with unknown-component errors. The exact saved file is preserved at
+`evidence/TemplatePaletteDrop.ui.qml`; `alias-repro` checks both snapshots
+with strict lint and a fresh runtime. Do not use these palette drops as valid
+QML or treat the templates as a fix.
+
+The matching source explains the template failure: the
+[reader](https://github.com/qt-creator/qt-creator/blob/6a7efe3cb350ece7c6498d252350c09d50f1ecd8/src/plugins/qmldesigner/libs/designercore/rewriter/texttomodelmerger.cpp#L480-L496)
+retains the qualified type in the model, and
+[ModelMerger](https://github.com/qt-creator/qt-creator/blob/6a7efe3cb350ece7c6498d252350c09d50f1ecd8/src/plugins/qmldesigner/libs/designercore/designercoreutils/modelmerger.cpp#L151-L190)
+copies that representation. However,
+[QmlTextGenerator::toQml](https://github.com/qt-creator/qt-creator/blob/6a7efe3cb350ece7c6498d252350c09d50f1ecd8/src/plugins/qmldesigner/libs/designercore/rewriter/qmltextgenerator.cpp#L185-L219)
+splits `Kirigami.Heading`, compares `Kirigami` with import URLs or file
+paths rather than existing import aliases, and emits only `Heading` when
+there is no match. The same applies to `FormCard.FormCard`.
+Separately, ModelMerger considers imports equivalent while ignoring aliases:
+if the destination imports the same module under a different alias, merely
+preserving the template's prefix can still create an unresolved type. A
+complete fix must reconcile source and destination imports and avoid alias
+collisions, including nested nodes and bindings. No such fix is validated.
+
+The FormCard template starts at 320 by at least 100 logical pixels, rather
+than the native empty card's 2 by 2. Its height grows with `implicitHeight`;
+`Layout.minimumHeight` retains a useful empty size in layouts. A headless
+native QML geometry probe measured an empty card at 320 by 100 and a card
+with four native switches at 162 pixels high. Native FormCard already
+forwards its default `delegates` property into its internal ColumnLayout;
+this avoids adding a visual stand-in or an extra layout in production.
+The user confirmed the inserted card had a reasonable size and one switch
+could be nested in Navigator. Multiple-delegate stacking and the effect of
+the minimum height remain unverified, and the saved QML is invalid.
 
 ### Interactive native palette test
 
-Run this exact command from a terminal on the host or inside Qt Creator:
+The following remains a diagnostic only: both tested insertion paths produce
+invalid saved QML. Run it from a terminal on the host or inside Qt Creator:
 
 ```sh
 sh /home/arthur/Programs/copilot-worktrees/topCEC/native-kirigami-design-studio/tools/design-studio-native/diagnostics/run-palette.sh interactive
@@ -140,17 +186,19 @@ autosave, normal launcher or runtime. The QML overlay links to the current
 runtime. If Designer fails to start, its errors remain visible in the
 terminal.
 
-1. In Design > 2D, find the `Native Kirigami Test` category under the
-   Kirigami and Kirigami Addons imports (also check unimported components).
-   Record whether all three named entries and their placeholder icons appear.
-2. Drag **Native Kirigami Heading** onto the canvas and **Native Form Card**
-   into the layout; drag **Native Form Switch** inside the card. Record any
-   rejected drop or warning.
+1. In Design > 2D, find the `Kirigami` and `Kirigami Forms` categories under
+   the Kirigami and Kirigami Addons imports (also check unimported components).
+   Record which of the 11 entries and their placeholder icons appear.
+2. Drag **Kirigami Heading** onto the canvas and **Form Card** into the
+   layout; drag **Form Switch**, **Form Button** and **Form Separator** into
+   the card. Check its initial size and whether the delegates stack correctly.
 3. Check Navigator, rendering and generated QML: the created objects should
    resolve to native Heading, FormCard and FormSwitchDelegate, not unrelated
    items. Confirm the Heading and switch text defaults, then edit their
    `text` and the switch's `checked` property. Record generated imports and
    any errors, including errors after saving and reopening the copied file.
+   The generated types must be qualified by the imports that actually exist.
+   Keep this experiment in the disposable project until it passes.
 
 The hook temporarily interposes the exported private
 `ProjectStorageUpdater::update` function and appends the copied project's
@@ -196,10 +244,13 @@ would need to track the complete Designer layout and runtime, so it is not
 recommended here; no alternate runtime or persistent permissions were
 installed or tested.
 
-A small upstream change is a cleaner candidate: have
-`QmlDesignerProjectManager::update()` pass a project-local annotation root
-alongside the bundled root, then let the existing updater read it. This is a
-source-level proposal, not a tested patch. Upstream would need to define
+A small upstream change is a cleaner candidate: add a project-local annotation
+root alongside the bundled root and let the existing updater read it. A
+[draft patch and regression test](../upstream/project-local-annotations.patch)
+and [unfiled report](../upstream/PALETTE-ANNOTATIONS-BUG-REPORT.md) are
+provided for review. The patch applies to the matching source but is not
+built or upstream-ready: type-ID collisions can violate storage uniqueness.
+Upstream needs to define
 duplicate-type precedence, project trust and file watching/reload behavior,
 and test both palette visibility and drop/import generation. Keep the
 existing native launcher until such a supported mechanism is established.
@@ -223,11 +274,15 @@ in `NativeOverview`; use its final `QMLJS_LINK` line.
 Run `sh tools/design-studio-native/diagnostics/run-palette.sh baseline`,
 `baseline-alias`, `injected`, or `wrappers` for the palette experiments. The alias case
 requires `/home` to resolve to `/var/home` for this project. The injected
-experiment uses the private 4.8.2 x86-64 ABI and Qt 6.10.3: do not use it
-with a different Designer build or as an interactive launcher. All three use
+experiment uses the private 4.8.2 x86-64 ABI and Qt 6.10.3 and must not be
+used with a different Designer build. All four use
 fresh isolated HOME, XDG data/config/cache and settings; `strace` checks the
 opened state paths and the script verifies native exports and annotation
-results. These diagnostics do not prove interactive palette behavior.
+results. The injected mode also lints the templates and runs the native
+FormCard sizing probe; it does not prove valid Designer-generated QML.
+`sh tools/design-studio-native/diagnostics/run-palette.sh alias-repro`
+replays the saved original drop using isolated QML tools; its unresolved-type
+and runtime errors are expected and printed.
 
 The project diagnostics above were traced for isolation. A separate
 `qtdesignstudio -help` invocation used fresh isolated HOME, XDG and settings

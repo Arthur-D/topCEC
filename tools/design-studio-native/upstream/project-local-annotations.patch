@@ -1,0 +1,74 @@
+--- a/src/plugins/qmldesigner/libs/designercore/projectstorage/projectstorageupdater.cpp
++++ b/src/plugins/qmldesigner/libs/designercore/projectstorage/projectstorageupdater.cpp
+@@ -353,8 +353,13 @@
+ {
+     QStringList qtDirectories = std::move(update.qtDirectories);
+     const QString &propertyEditorResourcesPath = update.propertyEditorResourcesPath;
+-    const QStringList &typeAnnotationPaths = update.typeAnnotationPaths;
++    QStringList typeAnnotationPaths = update.typeAnnotationPaths;
+     const Utils::PathString projectDirectory = update.projectDirectory;
++    if (!update.projectDirectory.isEmpty()) {
++        const QString projectAnnotationPath = QDir(update.projectDirectory).filePath("designer");
++        if (!typeAnnotationPaths.contains(projectAnnotationPath))
++            typeAnnotationPaths.append(projectAnnotationPath);
++    }
+ 
+     NanotraceHR::Tracer tracer{"update",
+                                category(),
+--- a/tests/unit/tests/unittests/projectstorage/projectstorageupdater-test.cpp
++++ b/tests/unit/tests/unittests/projectstorage/projectstorageupdater-test.cpp
+@@ -19,6 +19,10 @@
+ #include <sourcepathstorage/sourcepathcache.h>
+ #include <sqlitedatabase.h>
+ 
++#include <QDir>
++#include <QFile>
++#include <QTemporaryDir>
++
+ namespace QmlDesigner {
+ 
+ static std::string toString(ProjectStorageUpdater::FileState state)
+@@ -5006,6 +5010,43 @@
+     updater.update(update);
+ }
+ 
++TEST_F(ProjectStorageUpdater_global_type_annotations, project_local_annotation)
++{
++    QTemporaryDir project;
++    ASSERT_TRUE(project.isValid());
++    ASSERT_TRUE(QDir().mkpath(project.filePath("designer")));
++
++    QFile file(project.filePath("designer/local.metainfo"));
++    ASSERT_TRUE(file.open(QIODevice::WriteOnly | QIODevice::Text));
++    ASSERT_GT(file.write("MetaInfo { Type { name: \"QtQuick.Item\" "
++                         "ItemLibraryEntry { name: \"Local Item\" category: \"Local\" } } }"),
++              0);
++    file.close();
++
++    const DirectoryPathId directoryId = sourcePathCache.directoryPathId(
++        Utils::PathString{project.filePath("designer")});
++    const SourceId sourceId = sourcePathCache.sourceId(
++        QmlDesigner::SourcePath{file.fileName()});
++    setFilesAdded({sourceId});
++
++    EXPECT_CALL(projectStorageMock,
++                synchronize(AllOf(Field("SynchronizationPackage::typeAnnotations",
++                                        &SynchronizationPackage::typeAnnotations,
++                                        Contains(IsTypeAnnotation(sourceId,
++                                                                  directoryId,
++                                                                  "Item",
++                                                                  qtQuickModuleId,
++                                                                  _,
++                                                                  _,
++                                                                  _,
++                                                                  _))),
++                                  Field("SynchronizationPackage::updatedTypeAnnotationSourceIds",
++                                        &SynchronizationPackage::updatedTypeAnnotationSourceIds,
++                                        Contains(sourceId)))));
++
++    updater.update({.projectDirectory = project.path()});
++}
++
+ TEST_F(ProjectStorageUpdater_global_type_annotations, add)
+ {
+     setFilesUnchanged({itemLibraryPathSourceId});

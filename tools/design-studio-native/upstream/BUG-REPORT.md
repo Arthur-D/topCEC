@@ -1,9 +1,10 @@
 # Design Studio 4.8.2 project storage does not index external QML imports
 
 **Status:** draft; not filed. The reproduced failure is code-model type
-resolution. The user subsequently confirmed interactive rendering of the
-native symlink-overlay proof of concept. Components entries and Properties
-editing are separate and have not been established by this reproduction.
+resolution. The user subsequently confirmed interactive rendering and Heading
+property editing with the native symlink-overlay proof of concept. Palette
+registration and invalid generated imports are investigated separately in
+[the palette report](PALETTE-ANNOTATIONS-BUG-REPORT.md).
 
 ## Environment
 
@@ -81,12 +82,11 @@ resolved, and the unknown-type warnings disappeared. The parent module's
 symlink overlay to the installed modules produced the same type-model result
 without copying libraries or changing installed files. The user confirmed
 that Heading, FormCard and FormSwitchDelegate render interactively with this
-overlay; property editing and palette registration remain separate questions.
-The editor still reports a missing implicit `org.kde.kirigami.platform` import
-in the user's session. A separate [editor-model investigation](../diagnostics/README.md)
-reproduces this with a `/home` project alias and avoids it in isolated runs
-using the canonical `/var/home` project path; interactive confirmation is
-still pending. This is separate from the Designer storage reproduction above.
+overlay, and Heading text is editable. A separate
+[editor-model investigation](../diagnostics/README.md) reproduces the
+implicit platform import warning with a `/home` project alias; the user
+confirmed that the canonical `/var/home` launcher avoids that warning.
+This is separate from the Designer storage reproduction above.
 
 In copies of the native module trees with and without `designersupported`,
 both resolved the native root types in project storage. That comparison does
