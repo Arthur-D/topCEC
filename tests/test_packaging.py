@@ -66,7 +66,8 @@ class UserPackagingChecks(unittest.TestCase):
         for source in (
                 'packaging/build-flatpak.sh',
                 'packaging/flatpak-paths.sh',
-                'packaging/update-user.sh'):
+                'packaging/update-user.sh',
+                'packaging/update-design-workbench.sh'):
             shutil.copy2(ROOT / source, checkout / source)
         (checkout / 'net.local.topcec.yml').write_text('app-id: net.local.topcec\n')
         (checkout / 'packaging/install-user.sh').write_text('#!/bin/sh\nexit 0\n')
@@ -254,6 +255,8 @@ class UserPackagingChecks(unittest.TestCase):
             self.write_test_tool(
                 tools, 'flatpak',
                 'printf "flatpak %s\\n" "$*" >> "$CALL_LOG"\n')
+            (checkout / 'packaging/update-design-workbench.sh').write_text(
+                '#!/bin/sh\nprintf "design workbench update\\n" >> "$CALL_LOG"\n')
             environment = self.flatpak_environment(checkout, base, tools)
             subprocess.run(
                 ['/usr/bin/bash', '-c',
@@ -273,7 +276,233 @@ class UserPackagingChecks(unittest.TestCase):
                 'flatpak install --user --reinstall --noninteractive '
                 f'{repository} net.local.topcec',
                 calls)
+            self.assertGreater(
+                calls.index('design workbench update'),
+                next(index for index, call in enumerate(calls)
+                     if call.startswith('flatpak install ')))
+            self.assertLess(
+                calls.index('design workbench update'),
+                next(index for index, call in enumerate(calls)
+                     if call == 'flatpak run net.local.topcec'))
             self.assertFalse((checkout / 'repo').exists())
+
+            workbench_updater = checkout / 'packaging/update-design-workbench.sh'
+            workbench_updater.write_text('#!/bin/sh\nexit 1\n')
+            failed_workbench = subprocess.run(
+                ['/usr/bin/bash', '-c',
+                 'source "$1"; main', 'test-update-user',
+                 str(checkout / 'packaging/update-user.sh')],
+                cwd=root, env=environment, capture_output=True, text=True)
+            self.assertEqual(failed_workbench.returncode, 0,
+                             failed_workbench.stdout + failed_workbench.stderr)
+            self.assertIn('optional Qt Design Studio workbench could not be advanced',
+                          failed_workbench.stderr)
+
+            skipped_workbench = subprocess.run(
+                ['/usr/bin/bash', '-c',
+                 'source "$1"; main --skip-design-workbench', 'test-update-user',
+                 str(checkout / 'packaging/update-user.sh')],
+                cwd=root, env=environment, capture_output=True, text=True)
+            self.assertEqual(skipped_workbench.returncode, 0,
+                             skipped_workbench.stdout + skipped_workbench.stderr)
+            self.assertIn('--skip-design-workbench', skipped_workbench.stdout)
+            self.assertNotIn('could not be advanced', skipped_workbench.stderr)
+            self.assertEqual(
+                (root / 'calls.log').read_text().splitlines().count(
+                    'design workbench update'), 1)
+
+    def create_design_worktree_fixture(self, root):
+        checkout = root / 'topCEC'
+        (checkout / 'tools/design-studio-native').mkdir(parents=True)
+        (checkout / 'packaging').mkdir()
+        shutil.copy2(ROOT / 'packaging/update-design-workbench.sh',
+                     checkout / 'packaging/update-design-workbench.sh')
+        launcher = checkout / 'tools/design-studio-native/launch-workbench.sh'
+        launcher.write_text('#!/bin/sh\nexit 0\n')
+        (checkout / 'design.txt').write_text('base\n')
+        (checkout / '.gitignore').write_text('*.qtds*\n')
+        subprocess.run(['git', 'init', '-b', 'main', str(checkout)],
+                       check=True, capture_output=True, text=True)
+        for key, value in (('user.name', 'Packaging Test'),
+                           ('user.email', 'packaging-test@example.invalid')):
+            subprocess.run(['git', '-C', str(checkout), 'config', key, value],
+                           check=True)
+        subprocess.run(['git', '-C', str(checkout), 'add', '.'], check=True)
+        subprocess.run(['git', '-C', str(checkout), 'commit', '-m', 'base'],
+                       check=True, capture_output=True, text=True)
+
+        design = root / 'topCEC-design'
+        subprocess.run(['git', '-C', str(checkout), 'worktree', 'add', '--detach',
+                        str(design), 'HEAD'], check=True, capture_output=True, text=True)
+        (checkout / 'upstream.txt').write_text('updated\n')
+        subprocess.run(['git', '-C', str(checkout), 'add', 'upstream.txt'], check=True)
+        subprocess.run(['git', '-C', str(checkout), 'commit', '-m', 'upstream update'],
+                       check=True, capture_output=True, text=True)
+
+        applications = root / 'data/applications'
+        applications.mkdir(parents=True)
+        (applications / 'topcec-design-studio.desktop').write_text(
+            '[Desktop Entry]\n'
+            'Type=Application\n'
+            'Exec=/bin/sh ' + str(design / 'tools/design-studio-native/'
+                                  'launch-workbench.sh') + ' --palette\n'
+            'X-topCEC-Managed=true\n')
+        tools = root / 'tools'
+        tools.mkdir()
+        flatpak = tools / 'flatpak'
+        flatpak.write_text(
+            '#!/bin/sh\n'
+            'test "$1" = ps || exit 99\n'
+            'test "${ACTIVE_DESIGNER:-0}" != 1 || echo io.qt.qtdesignstudio\n')
+        flatpak.chmod(0o755)
+        return checkout, design, applications, tools
+
+    def run_design_update(self, checkout, design, applications, tools, **extra_env):
+        environment = {
+            **os.environ,
+            'HOME': str(applications.parent.parent),
+            'XDG_DATA_HOME': str(applications.parent),
+            'PATH': str(tools) + os.pathsep + os.environ['PATH'],
+            **extra_env,
+        }
+        return subprocess.run(
+            ['/usr/bin/bash', str(checkout / 'packaging/update-design-workbench.sh'),
+             str(checkout)],
+            env=environment, capture_output=True, text=True)
+
+    def test_design_workbench_updates_clean_detached_worktree(self):
+        with tempfile.TemporaryDirectory() as directory:
+            checkout, design, applications, tools = self.create_design_worktree_fixture(
+                Path(directory))
+            result = self.run_design_update(checkout, design, applications, tools)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(
+                subprocess.check_output(['git', '-C', str(design), 'rev-parse', 'HEAD'],
+                                        text=True).strip(),
+                subprocess.check_output(['git', '-C', str(checkout), 'rev-parse', 'HEAD'],
+                                        text=True).strip())
+            self.assertIn('Updated Qt Design Studio workbench', result.stdout)
+
+    def test_design_workbench_preserves_untracked_designer_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            checkout, design, applications, tools = self.create_design_worktree_fixture(
+                Path(directory))
+            autosave = design / 'standby/project/standby.qmlproject.qtds.autosave'
+            autosave.parent.mkdir(parents=True)
+            autosave.write_text('user autosave\n')
+            untracked = design / 'standby/project/unsaved-layout.qml'
+            untracked.write_text('untracked designer file\n')
+            result = self.run_design_update(checkout, design, applications, tools)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(autosave.read_text(), 'user autosave\n')
+            self.assertEqual(untracked.read_text(), 'untracked designer file\n')
+            self.assertEqual(
+                subprocess.check_output(['git', '-C', str(design), 'rev-parse', 'HEAD'],
+                                        text=True).strip(),
+                subprocess.check_output(['git', '-C', str(checkout), 'rev-parse', 'HEAD'],
+                                        text=True).strip())
+
+    def test_design_workbench_refuses_to_overwrite_untracked_conflict(self):
+        with tempfile.TemporaryDirectory() as directory:
+            checkout, design, applications, tools = self.create_design_worktree_fixture(
+                Path(directory))
+            conflict = design / 'upstream.txt'
+            conflict.write_text('user file\n')
+            before = subprocess.check_output(['git', '-C', str(design), 'rev-parse', 'HEAD'],
+                                             text=True).strip()
+            result = self.run_design_update(checkout, design, applications, tools)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn('design worktree was not advanced', result.stderr)
+            self.assertEqual(conflict.read_text(), 'user file\n')
+            self.assertEqual(
+                subprocess.check_output(['git', '-C', str(design), 'rev-parse', 'HEAD'],
+                                        text=True).strip(), before)
+
+    def test_design_workbench_preserves_ignored_autosave_conflict(self):
+        with tempfile.TemporaryDirectory() as directory:
+            checkout, design, applications, tools = self.create_design_worktree_fixture(
+                Path(directory))
+            autosave = design / 'standby/project/design.qml.qtds.autosave'
+            autosave.parent.mkdir(parents=True)
+            autosave.write_text('ignored autosave\n')
+            future_path = checkout / 'standby/project/design.qml.qtds.autosave'
+            future_path.parent.mkdir(parents=True)
+            future_path.write_text('upstream file\n')
+            subprocess.run(['git', '-C', str(checkout), 'add', '-f',
+                            'standby/project/design.qml.qtds.autosave'], check=True)
+            subprocess.run(['git', '-C', str(checkout), 'commit', '-m',
+                            'add colliding tracked file'], check=True,
+                           capture_output=True, text=True)
+            before = subprocess.check_output(['git', '-C', str(design), 'rev-parse', 'HEAD'],
+                                             text=True).strip()
+            result = self.run_design_update(checkout, design, applications, tools)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn('design worktree was not advanced', result.stderr)
+            self.assertEqual(autosave.read_text(), 'ignored autosave\n')
+            self.assertEqual(
+                subprocess.check_output(['git', '-C', str(design), 'rev-parse', 'HEAD'],
+                                        text=True).strip(), before)
+
+    def test_design_workbench_skips_modified_checkout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            checkout, design, applications, tools = self.create_design_worktree_fixture(
+                Path(directory))
+            tracked = design / 'design.txt'
+            tracked.write_text('user edit\n')
+            before = subprocess.check_output(['git', '-C', str(design), 'rev-parse', 'HEAD'],
+                                             text=True).strip()
+            result = self.run_design_update(checkout, design, applications, tools)
+            self.assertEqual(result.returncode, 0)
+            self.assertIn('tracked design edits are present', result.stderr)
+            self.assertEqual(tracked.read_text(), 'user edit\n')
+            self.assertEqual(
+                subprocess.check_output(['git', '-C', str(design), 'rev-parse', 'HEAD'],
+                                        text=True).strip(), before)
+
+    def test_design_workbench_missing_installation_is_a_noop(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            checkout = root / 'topCEC'
+            checkout.mkdir()
+            result = subprocess.run(
+                ['/usr/bin/bash', str(ROOT / 'packaging/update-design-workbench.sh'),
+                 str(checkout)],
+                env={**os.environ, 'HOME': str(root), 'XDG_DATA_HOME': str(root / 'data')},
+                capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('No optional Qt Design Studio workbench', result.stdout)
+
+    def test_design_workbench_skips_while_designer_is_active(self):
+        with tempfile.TemporaryDirectory() as directory:
+            checkout, design, applications, tools = self.create_design_worktree_fixture(
+                Path(directory))
+            before = subprocess.check_output(['git', '-C', str(design), 'rev-parse', 'HEAD'],
+                                             text=True).strip()
+            result = self.run_design_update(
+                checkout, design, applications, tools, ACTIVE_DESIGNER='1')
+            self.assertEqual(result.returncode, 0)
+            self.assertIn('Qt Design Studio is running', result.stderr)
+            self.assertEqual(
+                subprocess.check_output(['git', '-C', str(design), 'rev-parse', 'HEAD'],
+                                        text=True).strip(), before)
+
+    def test_design_workbench_failed_fast_forward_preserves_local_commit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            checkout, design, applications, tools = self.create_design_worktree_fixture(
+                Path(directory))
+            (design / 'design.txt').write_text('user commit\n')
+            subprocess.run(['git', '-C', str(design), 'add', 'design.txt'], check=True)
+            subprocess.run(['git', '-C', str(design), 'commit', '-m', 'user commit'],
+                           check=True, capture_output=True, text=True)
+            before = subprocess.check_output(['git', '-C', str(design), 'rev-parse', 'HEAD'],
+                                             text=True).strip()
+            result = self.run_design_update(checkout, design, applications, tools)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn('design worktree was not advanced', result.stderr)
+            self.assertEqual(
+                subprocess.check_output(['git', '-C', str(design), 'rev-parse', 'HEAD'],
+                                        text=True).strip(), before)
+            self.assertEqual((design / 'design.txt').read_text(), 'user commit\n')
 
     def test_copyable_host_update_command_is_guarded_and_fail_fast(self):
         source = ast.parse((ROOT / 'cec-tv/topcec_gui.py').read_text())

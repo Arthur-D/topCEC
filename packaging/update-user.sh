@@ -8,10 +8,16 @@ SOURCE_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$SOURCE_DIR/packaging/flatpak-paths.sh"
 
 main() {
-    if (( $# )); then
-        printf 'Usage: %s\n' "$0" >&2
-        return 2
-    fi
+    local skip_design_workbench=0
+    while (( $# )); do
+        case "$1" in
+            --skip-design-workbench) skip_design_workbench=1 ;;
+            *)
+                printf 'Usage: %s [--skip-design-workbench]\n' "$0" >&2
+                return 2 ;;
+        esac
+        shift
+    done
     cd -- "$SOURCE_DIR"
     for command in git systemctl flatpak; do
         command -v "$command" >/dev/null || {
@@ -59,6 +65,14 @@ main() {
     # Close an old instance only after a successful build/install.
     if [[ -n "$(flatpak ps --columns=application | sed -n '/^net\.local\.topcec$/p')" ]]; then
         flatpak kill net.local.topcec
+    fi
+    if (( ! skip_design_workbench )); then
+        if ! bash "$SOURCE_DIR/packaging/update-design-workbench.sh" "$SOURCE_DIR"; then
+            printf 'Warning: topCEC was updated successfully, but the optional Qt Design Studio workbench could not be advanced. See the message above; rerun %s after resolving the design checkout issue.\n' \
+                "$SOURCE_DIR/packaging/update-user.sh" >&2
+        fi
+    else
+        printf 'Skipping optional Qt Design Studio workbench update (--skip-design-workbench).\n'
     fi
     printf 'Starting topCEC Flatpak...\n'
     exec flatpak run net.local.topcec
