@@ -1,0 +1,123 @@
+MetaInfo {
+    Type {
+        name: "org.kde.kirigami.controls.Heading"
+        ItemLibraryEntry {
+            name: "Kirigami Heading"
+            category: "Kirigami"
+            libraryIcon: "images/label-icon.png"
+            requiredImport: "org.kde.kirigami"
+            toolTip: qsTr("A heading with a configurable level.")
+            QmlSource { source: "templates/Heading.qml" }
+        }
+    }
+    Type {
+        name: "org.kde.kirigami.primitives.Icon"
+        ItemLibraryEntry {
+            name: "Kirigami Icon"
+            category: "Kirigami"
+            libraryIcon: "images/image-icon.png"
+            requiredImport: "org.kde.kirigami"
+            toolTip: qsTr("An icon from the current icon theme.")
+            QmlSource { source: "templates/Icon.qml" }
+        }
+    }
+    Type {
+        name: "org.kde.kirigami.controls.InlineMessage"
+        ItemLibraryEntry {
+            name: "Kirigami Inline Message"
+            category: "Kirigami"
+            libraryIcon: "images/label-icon.png"
+            requiredImport: "org.kde.kirigami"
+            toolTip: qsTr("An inline status or notification message.")
+            QmlSource { source: "templates/InlineMessage.qml" }
+        }
+    }
+    Type {
+        name: "org.kde.kirigamiaddons.formcard.FormCard"
+        ItemLibraryEntry {
+            name: "Form Card"
+            category: "Kirigami Forms"
+            libraryIcon: "images/frame-icon.png"
+            requiredImport: "org.kde.kirigamiaddons.formcard"
+            toolTip: qsTr("A container that lays out form delegates vertically.")
+            QmlSource { source: "templates/FormCard.qml" }
+        }
+    }
+    Type {
+        name: "org.kde.kirigamiaddons.formcard.FormCardPage"
+        ItemLibraryEntry {
+            name: "Form Card Page"
+            category: "Kirigami Forms"
+            libraryIcon: "images/page-icon.png"
+            requiredImport: "org.kde.kirigamiaddons.formcard"
+            toolTip: qsTr("A scrollable page for form cards.")
+            QmlSource { source: "templates/FormCardPage.qml" }
+        }
+    }
+    Type {
+        name: "org.kde.kirigamiaddons.formcard.FormSwitchDelegate"
+        ItemLibraryEntry {
+            name: "Form Switch"
+            category: "Kirigami Forms"
+            libraryIcon: "images/switch-icon.png"
+            requiredImport: "org.kde.kirigamiaddons.formcard"
+            toolTip: qsTr("A form row with a switch.")
+            QmlSource { source: "templates/FormSwitchDelegate.qml" }
+        }
+    }
+    Type {
+        name: "org.kde.kirigamiaddons.formcard.FormButtonDelegate"
+        ItemLibraryEntry {
+            name: "Form Button"
+            category: "Kirigami Forms"
+            libraryIcon: "images/button-icon.png"
+            requiredImport: "org.kde.kirigamiaddons.formcard"
+            toolTip: qsTr("A clickable form row.")
+            QmlSource { source: "templates/FormButtonDelegate.qml" }
+        }
+    }
+    Type {
+        name: "org.kde.kirigamiaddons.formcard.FormCheckDelegate"
+        ItemLibraryEntry {
+            name: "Form Check"
+            category: "Kirigami Forms"
+            libraryIcon: "images/checkbox-icon.png"
+            requiredImport: "org.kde.kirigamiaddons.formcard"
+            toolTip: qsTr("A form row with a checkbox.")
+            QmlSource { source: "templates/FormCheckDelegate.qml" }
+        }
+    }
+    Type {
+        name: "org.kde.kirigamiaddons.formcard.FormTextDelegate"
+        ItemLibraryEntry {
+            name: "Form Text"
+            category: "Kirigami Forms"
+            libraryIcon: "images/text-icon.png"
+            requiredImport: "org.kde.kirigamiaddons.formcard"
+            toolTip: qsTr("A form row with text and an optional description.")
+            QmlSource { source: "templates/FormTextDelegate.qml" }
+        }
+    }
+    Type {
+        name: "org.kde.kirigamiaddons.formcard.FormSpinBoxDelegate"
+        ItemLibraryEntry {
+            name: "Form Spin Box"
+            category: "Kirigami Forms"
+            libraryIcon: "images/spinbox-icon.png"
+            requiredImport: "org.kde.kirigamiaddons.formcard"
+            toolTip: qsTr("A form row with a numeric spin box.")
+            QmlSource { source: "templates/FormSpinBoxDelegate.qml" }
+        }
+    }
+    Type {
+        name: "org.kde.kirigamiaddons.formcard.FormDelegateSeparator"
+        ItemLibraryEntry {
+            name: "Form Separator"
+            category: "Kirigami Forms"
+            libraryIcon: "images/line-particle-24px.png"
+            requiredImport: "org.kde.kirigamiaddons.formcard"
+            toolTip: qsTr("A separator between form delegates.")
+            QmlSource { source: "templates/FormDelegateSeparator.qml" }
+        }
+    }
+}
