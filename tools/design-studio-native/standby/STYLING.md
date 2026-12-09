@@ -55,6 +55,17 @@ Together with `--kde-platform`, it mapped KDE Controls, Kirigami desktop,
 KDE platform and Breeze libraries in all three modes. Library mapping does
 not prove pixel-perfect widget rendering or interactive stability.
 
+Separate isolated runs checked each option at the process level. With only
+`--kde-platform`, the three Puppets mapped KDE platform, Kirigami desktop and
+KDE Controls, but not Breeze. With only `--widget-app`, they mapped the portal
+platform theme, Kirigami desktop and KDE Controls, but not Breeze. Combined,
+the earlier run mapped all four. Designer's own plugin log can include
+libraries loaded by the Designer process, so it is not sufficient to attribute
+a Breeze load to a Puppet. These results establish distinct mechanisms, not
+which option is visually necessary on an interactive desktop. The user
+observed better Controls, spacing, cards and recognizable generic icons with
+both options; the individual interactive comparisons are still pending.
+
 An ordinary QML-engine probe at scale 1 measured grid unit 18, small spacing
 4, large spacing 8 and DPR 1 under both automatic and forced KDE platform
 themes. Its default label font changed from Sans Serif 9 pt to Noto Sans 10 pt
@@ -84,13 +95,31 @@ top/bottom PNGs and JSON role evidence can be regenerated with the commands in
 the README. Under those conditions headings, cards, control styling and major
 alignment are close, but not identical: sample app data, row heights and the
 window icon differ. These captures do not establish that the Designer canvas
-uses the same font, window context or platform style. Its editable root is the
-content item; the runtime shell supplies the page, navigation and outer
-`Kirigami.Units` margins. Missing shell context can therefore look like
-missing margins on the canvas. Do not add arbitrary padding to compensate
-without an equivalent-context comparison. Offscreen shadows, navigation
-selection and outlines can differ from desktop rendering; see the production
-preview README.
+uses the same font, window context or platform style.
+
+Production's `ApplicationWindow` owns a semantic theme background and a
+wide-screen drawer; its `FormCardPage` wraps centered content with a
+`Units.gridUnit * 60` maximum and `Units.largeSpacing` margins. The standalone
+Designer form has no window, drawer or page parent. The prototype now places
+that same inset inside its editable root and removes the equivalent outer
+shell margin; the shell's maximum includes the two insets. Responsive
+breakpoints use the inner content width, not the enlarged root width. The
+runtime shell also uses the production semantic background and drawer-opening
+rule. This does not turn the Designer canvas into the full application window;
+the shell is only visible in runtime preview.
+
+In a light, scale-1 ordinary-engine measurement after layout and drawer
+settled, production and prototype's first card had the same x position and
+width at window widths 380, 1060 and 1920: respectively 8/350, 152/886 and
+485/1080 logical pixels. Both `Idle timeout` level-3 headings measured Noto
+Sans 11.5 pt and 87 x 21 logical pixels; the labels measured Noto Sans 10 pt.
+Production derives its selectable heading font from a hidden native
+`Kirigami.Heading`; the prototype uses a native `Heading` directly. This
+measurement does not establish Designer's effective font, zoom or DPI.
+The user's undersized Designer heading therefore remains unproven as either
+an application-context or a platform issue; no font override was added.
+Offscreen shadows, navigation selection and outlines can differ from desktop
+rendering; see the production preview README.
 
 Production passes a backend-provided exported icon file or named theme icon
 to `Kirigami.Icon`, falling back to `application-x-executable`. The preview

@@ -9,13 +9,15 @@ import "mockStandbyData.js" as Sample
 Item {
     id: root
     width: 900
-    height: content.implicitHeight
-    implicitHeight: content.implicitHeight
+    height: implicitHeight
+    implicitHeight: content.implicitHeight + Units.largeSpacing * 2
 
     ColumnLayout {
         id: content
         anchors.left: parent.left
         anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.margins: Units.largeSpacing
         spacing: Units.smallSpacing
 
         Heading { level: 3; text: qsTr("Idle timeout") }
@@ -161,7 +163,7 @@ Item {
                 }
                 GridLayout {
                     Layout.fillWidth: true
-                    columns: root.width < Units.gridUnit * 36 ? 1 : 2
+                    columns: content.width < Units.gridUnit * 36 ? 1 : 2
                     columnSpacing: Units.smallSpacing
                     RowLayout {
                         Layout.preferredWidth: Units.gridUnit * 12
@@ -177,7 +179,7 @@ Item {
                     }
                     GridLayout {
                         Layout.fillWidth: true
-                        columns: root.width < Units.gridUnit * 24 ? 1 : 2
+                        columns: content.width < Units.gridUnit * 24 ? 1 : 2
                         columnSpacing: Units.smallSpacing
                         Controls.CheckBox { text: qsTr("Allow standby") }
                         Controls.CheckBox { text: qsTr("Keep awake while visible") }
@@ -185,7 +187,7 @@ Item {
                     Item { visible: parent.columns === 2 }
                     GridLayout {
                         Layout.fillWidth: true
-                        columns: root.width < Units.gridUnit * 36 ? 1 : 2
+                        columns: content.width < Units.gridUnit * 36 ? 1 : 2
                         columnSpacing: Units.smallSpacing
                         Controls.CheckBox { text: qsTr("Block standby while playing audio"); checked: true }
                         Controls.CheckBox { text: qsTr("Block standby while playing video") }
@@ -240,7 +242,7 @@ Item {
                 }
                 GridLayout {
                     Layout.fillWidth: true
-                    columns: root.width < Units.gridUnit * 36 ? 1 : 3
+                    columns: content.width < Units.gridUnit * 36 ? 1 : 3
                     Controls.ComboBox {
                         id: browserChoice
                         Accessible.name: qsTr("Browser")

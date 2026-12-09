@@ -31,10 +31,18 @@ sh /home/arthur/Programs/copilot-worktrees/topCEC/native-kirigami-design-studio/
 ```
 
 Those options do not change installed files or persistent settings. They have
-been checked headlessly, but their interactive appearance, stability, palette
-and property editing need your confirmation. Omit either option to test it
-independently. The normal launcher uses automatic platform-theme selection and
-does not force a widget application. Explicit light/dark selection inside
+been checked headlessly, and the combined options improved the user's
+interactive control styling, spacing, cards and icons. Their individual
+interactive effects, stability, palette and property editing still need
+confirmation. Close Designer between runs to compare the options independently:
+
+```sh
+sh tools/design-studio-native/standby/launch.sh --palette --kde-platform
+sh tools/design-studio-native/standby/launch.sh --palette --widget-app
+```
+
+The normal launcher uses automatic platform-theme selection and does not
+force a widget application. Explicit light/dark selection inside
 Designer is not yet verified; neither option claims to set the desktop theme.
 See [styling evidence and warnings](STYLING.md).
 
@@ -44,6 +52,13 @@ prints its canonical absolute path and an isolated temporary settings/data/cache
 directory, then opens `Standby.ui.qml`. Edits to this project are persistent:
 save them deliberately and preserve any existing edits. Open a separate copy
 if experimenting with drops.
+
+The design surface includes the production page's `Units.largeSpacing` inset,
+but not the surrounding application window, drawer or toolbar. The runtime
+shell supplies those and preserves the production-like width cap; use
+`--runtime` to compare in that context. Its shell is not the editable design
+surface. Designer's apparent fonts and canvas scaling may differ from the
+ordinary runtime, so check both instead of adjusting font sizes by eye.
 
 `--palette` is **optional and experimental**. It compiles a temporary
 private-ABI interposition hook and adds a temporary annotation root, retaining

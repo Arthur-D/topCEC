@@ -14,12 +14,24 @@ Kirigami.ApplicationWindow {
     title: qsTr("topCEC — Standby prototype")
     pageStack.globalToolBar.style: Kirigami.ApplicationHeaderStyle.None
 
+    background: Rectangle {
+        color: Kirigami.Theme.backgroundColor
+    }
+
     globalDrawer: Kirigami.GlobalDrawer {
         id: navigationDrawer
         title: qsTr("topCEC")
         titleIcon: "preferences-system-power-management"
         modal: !root.wideScreen
         handleVisible: false
+        onModalChanged: {
+            if (!modal) {
+                Qt.callLater(() => {
+                    if (!navigationDrawer.modal)
+                        navigationDrawer.drawerOpen = true
+                })
+            }
+        }
         actions: [
             Kirigami.Action { text: qsTr("Overview"); icon.name: "view-dashboard" },
             Kirigami.Action { text: qsTr("Display"); icon.name: "video-display" },
@@ -47,9 +59,8 @@ Kirigami.ApplicationWindow {
         }
         Prototype.Standby {
             Layout.fillWidth: true
-            Layout.maximumWidth: Kirigami.Units.gridUnit * 60
+            Layout.maximumWidth: Kirigami.Units.gridUnit * 60 + Kirigami.Units.largeSpacing * 2
             Layout.alignment: Qt.AlignHCenter
-            Layout.margins: Kirigami.Units.largeSpacing
         }
     }
 }
