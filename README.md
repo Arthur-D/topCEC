@@ -83,6 +83,19 @@ The updater requires a clean checkout. Commit or stash local changes first.
 It pulls the current branch's upstream and merges diverging histories, keeping
 existing commits. If Git stops for a conflict, the updater aborts its merge
 before installation. Merge the upstream branch manually and rerun the updater.
+If the optional native Qt Design Studio workbench is installed using its
+managed `topcec-design-studio.desktop` entry, the updater also advances that
+linked design worktree to the same successfully installed topCEC revision.
+The design checkout must be a Git linked worktree of the main repository,
+as created with `git worktree add`; independent clones are left untouched.
+Close Qt Design Studio before updating. Tracked edits in the design worktree
+cause its update to be skipped with instructions; no local changes are
+stashed, reset or discarded. Untracked Designer project files and autosaves
+are preserved, and a conflicting untracked path safely prevents the
+fast-forward. Designer preferences remain in the user's normal application
+data. If the optional workbench is not installed, no extra action is taken.
+Use `./packaging/update-user.sh --skip-design-workbench` to skip this step.
+The desktop entry is not reinstalled during updates.
 It uses native
 `flatpak-builder` when available, otherwise `flathub-build` from the
 `org.flatpak.Builder` Flatpak, and downloads missing build dependencies from
