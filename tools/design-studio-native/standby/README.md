@@ -14,7 +14,7 @@ used.
 From a host terminal or Qt Creator terminal, on the tested checkout:
 
 ```sh
-sh /home/arthur/Programs/copilot-worktrees/topCEC/native-kirigami-design-studio/tools/design-studio-native/standby/launch.sh --palette
+sh /home/arthur/Programs/copilot-worktrees/topCEC/native-kirigami-design-studio/tools/design-studio-native/standby/launch.sh --palette --widget-app
 ```
 
 The launcher requests `org.kde.desktop` Controls with a Basic fallback by
@@ -23,28 +23,14 @@ set `QT_QUICK_CONTROLS_STYLE` and `QT_QUICK_CONTROLS_FALLBACK_STYLE` before
 launching to choose other styles. The printed values are requests, not proof
 that a future runtime or Designer setting honored them.
 
-For a separate **experimental** comparison with the KDE platform theme and
-widget-based Puppet, close the diagnostic Designer first and use:
-
-```sh
-sh /home/arthur/Programs/copilot-worktrees/topCEC/native-kirigami-design-studio/tools/design-studio-native/standby/launch.sh --palette --kde-platform --widget-app
-```
-
-Those options do not change installed files or persistent settings. They have
-been checked headlessly, and the combined options improved the user's
-interactive control styling, spacing, cards and icons. Their individual
-interactive effects, stability, palette and property editing still need
-confirmation. Close Designer between runs to compare the options independently:
-
-```sh
-sh tools/design-studio-native/standby/launch.sh --palette --kde-platform
-sh tools/design-studio-native/standby/launch.sh --palette --widget-app
-```
-
-The normal launcher uses automatic platform-theme selection and does not
-force a widget application. Explicit light/dark selection inside
-Designer is not yet verified; neither option claims to set the desktop theme.
-See [styling evidence and warnings](STYLING.md).
+The user's three-way test found widget-only and widget-plus-KDE visually
+indistinguishable. This command requests widget-based Puppet and leaves
+platform-theme selection automatic. `--kde-platform` remains available because
+the two platform themes can differ in font and desktop integration. The
+launcher does not change installed files or persistent settings. The
+widget-app setting uses a Designer-specific mechanism; it and the palette hook
+remain experimental. Explicit Designer light/dark selection and live theme
+changes are not verified. See [styling evidence and warnings](STYLING.md).
 
 The project is
 `tools/design-studio-native/standby/project/standby.qmlproject`. The launcher
@@ -94,12 +80,61 @@ reduce name collisions. Imports are file-local; the runtime shell keeps its
 qualified imports. Check generated source, imports, and fresh runtime loading
 after palette drops: other imported names may still collide.
 
+## Editing workflow
+
+Use a separate worktree for experiments; it starts from the committed version
+and does **not** include unsaved or uncommitted edits from this checkout.
+Preserve those edits and autosaves separately. From this checkout:
+
+```sh
+worktree=$(mktemp -d "$HOME/Programs/copilot-worktrees/topCEC/standby-edit.XXXXXXXX")
+git worktree add --detach "$worktree" HEAD
+sh "$worktree/tools/design-studio-native/standby/launch.sh" --palette --widget-app
+```
+
+In the copied `Standby.ui.qml`:
+
+1. Select an existing native Heading in Navigator. Change its literal `text`
+   and `level` in Properties, and check the canvas and QML source. Do not
+   replace an existing binding just to test a property.
+2. Try reordering siblings within the same `ColumnLayout` using Navigator.
+   Check the resulting source order, layout parent and `Layout.*` properties.
+3. Add a Kirigami Heading and Form Card from Components. Try inserting two
+   Form Switch delegates into the card and check their parent, order and native
+   properties. Multiple delegates in a palette-inserted card are not yet
+   interactively verified; stop if nesting or generated QML is wrong.
+4. Save, inspect imports, bindings and the complete diff, then close Designer.
+   Run the same launcher command again and confirm that the saved components
+   render and remain editable. Check the saved file in a fresh QML engine:
+
+   ```sh
+   git -C "$worktree" diff --check
+   git -C "$worktree" diff -- tools/design-studio-native/standby/project/Standby.ui.qml
+   sh "$worktree/tools/design-studio-native/standby/launch.sh" --self-test --palette --widget-app
+   ```
+
+The self-test checks this prototype's expected controls and palette metadata;
+it is not a general proof that arbitrary Designer edits preserved behavior.
+Keep the experimental worktree and its edits until reviewed. Visual editing,
+reordering and save/reopen of this larger prototype with the widget option
+remain to be confirmed interactively.
+
+To transfer an approved visual change, review the prototype diff and apply only
+the corresponding layout or property change to `cec-tv/topcec.qml`; do not
+replace its production tree with the mock. Production uses qualified
+`Kirigami`/`FormCard` imports, `SelectableHeading`, `SurfaceFrame`, and backend
+bindings and handlers that differ from the prototype. Preserve those imports,
+object names, `Layout.*` constraints, bindings, signals, accessibility and
+application logic. Review the production diff and use the isolated
+`tools/preview/launch.sh` with relevant themes, states and scroll positions
+before accepting the transfer.
+
 ## Runtime and checks
 
 ```sh
 sh tools/design-studio-native/standby/launch.sh --runtime
 sh tools/design-studio-native/standby/launch.sh --self-test
-sh tools/design-studio-native/standby/launch.sh --self-test --palette
+sh tools/design-studio-native/standby/launch.sh --self-test --palette --widget-app
 sh tools/design-studio-native/standby/launch.sh --self-test --palette --kde-platform --widget-app
 ```
 

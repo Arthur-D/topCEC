@@ -61,10 +61,34 @@ KDE Controls, but not Breeze. With only `--widget-app`, they mapped the portal
 platform theme, Kirigami desktop and KDE Controls, but not Breeze. Combined,
 the earlier run mapped all four. Designer's own plugin log can include
 libraries loaded by the Designer process, so it is not sufficient to attribute
-a Breeze load to a Puppet. These results establish distinct mechanisms, not
-which option is visually necessary on an interactive desktop. The user
-observed better Controls, spacing, cards and recognizable generic icons with
-both options; the individual interactive comparisons are still pending.
+a Breeze load to a Puppet.
+
+The user's interactive Designer comparison found:
+
+| Options | Observed result |
+|---|---|
+| `--kde-platform` | Compact square checkboxes and smaller controls; canvas 900 x 786. |
+| `--widget-app` | Breeze-like checkboxes and rounded, larger controls; canvas 900 x 796. |
+| Both | Visually indistinguishable from widget-only. |
+
+All three showed the same icons and 17 warnings; heading typography appeared
+unchanged. The headless runs disabled the session bus and used the offscreen
+platform, so their plugin mappings do not determine what the interactive
+desktop loaded or why it looked different. A mapped library is not a visual
+test. Widget-only is the recommended interactive configuration on this
+system, not a proof that forced KDE is redundant in every environment.
+
+A separate isolated **ordinary QML** probe using `QApplication`, not Puppet,
+compared the automatic portal platform theme and forced KDE. With explicit
+temporary BreezeLight and BreezeDark configuration and
+`KDE_COLOR_SCHEME_PATH`, both produced matching window background/text roles,
+grid unit 18, small spacing 4, large spacing 8, DPR 1 and valid fallback
+icons. Automatic selected Sans Serif 9 pt; forced KDE selected Noto Sans
+10 pt and loaded Breeze's widget plugin. Icon validity includes the fallback
+and does not prove that the Firefox or Haruna application icon resolved.
+These controlled startup results do not prove system-theme detection, font or
+icon equivalence on the desktop, or propagation of a live theme change.
+Forced KDE remains an optional diagnostic choice for those cases.
 
 An ordinary QML-engine probe at scale 1 measured grid unit 18, small spacing
 4, large spacing 8 and DPR 1 under both automatic and forced KDE platform
@@ -80,7 +104,7 @@ library was established. An explicit application `QT_SCALE_FACTOR` and
 Designer form-editor DPR are distinct; offscreen scale 1 is not desktop DPI.
 
 The launcher isolates settings and does not force the host theme. `--kde-platform`
-and `--widget-app` are optional until visually checked. Explicit light/dark
+and `--widget-app` remain optional. Explicit light/dark
 Designer selection is not implemented: isolated settings and portal behavior
 have not been shown to reproduce the host scheme. The separate capture tool
 uses the native runtime color schemes in temporary configuration and verifies
