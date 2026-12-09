@@ -17,6 +17,12 @@ case "$base/" in
         echo "Install from a stable checkout, not a temporary Copilot worktree." >&2
         exit 1 ;;
 esac
+root=$(CDPATH= cd -- "$base/../.." && pwd -P)
+icon="$root/cec-tv/net.local.topcec.svg"
+if [ ! -f "$icon" ] || [ ! -r "$icon" ]; then
+    echo "topCEC application icon is missing or unreadable: $icon" >&2
+    exit 1
+fi
 applications=${XDG_DATA_HOME:-"$HOME/.local/share"}/applications
 entry="$applications/topcec-design-studio.desktop"
 if [ -e "$entry" ] || [ -L "$entry" ]; then
@@ -34,7 +40,7 @@ Type=Application
 Name=topCEC Design Studio
 Comment=Edit native topCEC design prototypes
 Exec=/bin/sh $base/launch-workbench.sh --palette
-Icon=qtcreator
+Icon=$icon
 Terminal=false
 Categories=Development;IDE;
 X-topCEC-Managed=true

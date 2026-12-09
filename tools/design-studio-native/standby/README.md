@@ -35,7 +35,9 @@ sh tools/design-studio-native/install-desktop-entry.sh
 This writes only `topcec-design-studio.desktop` under
 `${XDG_DATA_HOME:-~/.local/share}/applications`; it refuses an unrecognized
 existing entry and can be run again after moving the checkout. The installer
-requires `desktop-file-validate` and rejects checkout paths with unsupported
+uses the checkout's `cec-tv/net.local.topcec.svg` icon and checks that it is
+readable. Reinstall to update an existing managed entry's icon. It requires
+`desktop-file-validate` and rejects checkout paths with unsupported
 desktop-entry characters. Delete that file to uninstall. No desktop entry is
 installed automatically.
 
@@ -46,8 +48,8 @@ data. Interactive mode grants X11 access because the installed Designer uses
 `xcb`; X11 clients are not isolated from other X11 clients. It does not add
 persistent permissions. Headless `--self-test` grants no display socket.
 The existing diagnostic launchers remain available, but do not use the
-workbench's permission reset. The workbench has been verified headlessly; its
-interactive X11 launch and desktop-menu activation have not yet been verified.
+workbench's permission reset. The user confirmed the desktop-menu launch and
+native Breeze styling interactively.
 
 The launcher requests `org.kde.desktop` Controls with a Basic fallback by
 default. It explicitly forwards both variables across the Flatpak boundary;
