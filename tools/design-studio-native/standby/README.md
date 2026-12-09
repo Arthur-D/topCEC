@@ -1,9 +1,10 @@
-# Native Standby design prototype
+# Native topCEC design workbench
 
-This is a separate, editable approximation of topCEC's Standby page using
-native Kirigami and Kirigami Addons, not a replacement for production QML.
-`project/Standby.ui.qml` is the design surface; `mockStandbyData.js` provides
-static sample data. The runtime shell provides a visual context, not a full
+This is a separate, editable approximation of topCEC's Overview, Display,
+Standby, Input and Diagnostics pages using native Kirigami and Kirigami Addons,
+not a replacement for production QML. Each `project/*.ui.qml` is an individual
+design surface; `mockStandbyData.js` provides static sample data for Standby.
+The other pages also use static sample data. The runtime shell provides a visual context, not a full
 application: search, navigation, device selection, saving, browser setup and
 copy actions do not implement production behavior. Some controls and
 disclosures change local visual state only. No topCEC backend or service is
@@ -11,11 +12,42 @@ used.
 
 ## Open in Qt Design Studio
 
-From a host terminal or Qt Creator terminal, on the tested checkout:
+Use a stable checkout of the `native-kirigami-design-studio` branch, not the
+temporary Copilot worktree. From its root, in a host terminal:
 
 ```sh
-sh /home/arthur/Programs/copilot-worktrees/topCEC/native-kirigami-design-studio/tools/design-studio-native/standby/launch.sh --palette --widget-app
+sh tools/design-studio-native/launch-workbench.sh --palette
 ```
+
+The workbench opens Standby initially; open `Overview.ui.qml`, `Display.ui.qml`,
+`Input.ui.qml` or `Diagnostics.ui.qml` in the project for the other pages.
+The printed project path is
+`tools/design-studio-native/standby/project/standby.qmlproject` under that
+checkout. Remove `--palette` if the experimental hook rejects a runtime update.
+
+On explicit request, install a KDE Application Launcher entry from the stable
+checkout:
+
+```sh
+sh tools/design-studio-native/install-desktop-entry.sh
+```
+
+This writes only `topcec-design-studio.desktop` under
+`${XDG_DATA_HOME:-~/.local/share}/applications`; it refuses an unrecognized
+existing entry and can be run again after moving the checkout. The installer
+requires `desktop-file-validate` and rejects checkout paths with unsupported
+desktop-entry characters. Delete that file to uninstall. No desktop entry is
+installed automatically.
+
+The workbench uses Flatpak's per-launch sandbox reset, denies network, devices
+and direct D-Bus sockets, and denies the topCEC service. It exposes the design
+directory for editing and uses fresh temporary Designer settings, cache and
+data. Interactive mode grants X11 access because the installed Designer uses
+`xcb`; X11 clients are not isolated from other X11 clients. It does not add
+persistent permissions. Headless `--self-test` grants no display socket.
+The existing diagnostic launchers remain available, but do not use the
+workbench's permission reset. The workbench has been verified headlessly; its
+interactive X11 launch and desktop-menu activation have not yet been verified.
 
 The launcher requests `org.kde.desktop` Controls with a Basic fallback by
 default. It explicitly forwards both variables across the Flatpak boundary;
@@ -39,7 +71,7 @@ directory, then opens `Standby.ui.qml`. Edits to this project are persistent:
 save them deliberately and preserve any existing edits. Open a separate copy
 if experimenting with drops.
 
-The design surface includes the production page's `Units.largeSpacing` inset,
+Each design surface includes the production page's `Units.largeSpacing` inset,
 but not the surrounding application window, drawer or toolbar. The runtime
 shell supplies those and preserves the production-like width cap; use
 `--runtime` to compare in that context. Its shell is not the editable design
@@ -69,7 +101,7 @@ The experimental metadata includes the native visual types used across
 topCEC, including this page's Heading, Icon, FormCard and FormButtonDelegate.
 It reuses Qt Quick Controls icons as placeholders. Registration of those four
 types was checked in isolated project storage; interactive palette insertion
-and editing in this larger prototype still need confirmation. The earlier
+and editing on the new pages remain unverified. The earlier
 small test confirmed native Heading, FormCard and FormSwitchDelegate rendering,
 properties and drag-and-drop with the hook. Multiple delegates stacked inside
 an inserted card remain unverified.
@@ -89,10 +121,10 @@ Preserve those edits and autosaves separately. From this checkout:
 ```sh
 worktree=$(mktemp -d "$HOME/Programs/copilot-worktrees/topCEC/standby-edit.XXXXXXXX")
 git worktree add --detach "$worktree" HEAD
-sh "$worktree/tools/design-studio-native/standby/launch.sh" --palette --widget-app
+sh "$worktree/tools/design-studio-native/launch-workbench.sh" --palette
 ```
 
-In the copied `Standby.ui.qml`:
+In a copied page:
 
 1. Select an existing native Heading in Navigator. Change its literal `text`
    and `level` in Properties, and check the canvas and QML source. Do not
@@ -115,9 +147,12 @@ In the copied `Standby.ui.qml`:
 
 The self-test checks this prototype's expected controls and palette metadata;
 it is not a general proof that arbitrary Designer edits preserved behavior.
-Keep the experimental worktree and its edits until reviewed. Visual editing,
-reordering and save/reopen of this larger prototype with the widget option
-remain to be confirmed interactively.
+Keep the experimental worktree and its edits until reviewed. The user confirmed that Standby Heading text and ColumnLayout spacing edits
+save and reopen. In the preserved saved file, the Heading reads "Idle timeout
+test" and the first card's `Units.smallSpacing` binding was replaced by the
+literal `16`; Designer also reformatted unrelated lines. This is a meaningful
+binding change, not a change to transfer automatically. Reordering, nesting,
+and palette insertion on the expanded pages have not been confirmed.
 
 To transfer an approved visual change, review the prototype diff and apply only
 the corresponding layout or property change to `cec-tv/topcec.qml`; do not
@@ -153,7 +188,7 @@ To reproduce headless light/dark comparisons at 1060 x 700 and scale 1:
 ```sh
 for theme in light dark; do
     for scroll in 0 1; do
-        sh tools/design-studio-native/standby/capture.sh "$theme" "$scroll"
+        sh tools/design-studio-native/standby/capture.sh "$theme" "$scroll" standby
         sh tools/preview/launch.sh --capture --theme "$theme" --section standby \
             --scenario inhibitors --scroll "$scroll" --scale 1
     done
@@ -166,8 +201,14 @@ JSON role evidence are under `~/.cache/topcec-preview/screenshots`. The
 prototype uses semantic fallback icons when the sample app icons are missing;
 the application window icon is still generic. Headless navigation selection,
 shadows and control outlines can differ on the desktop; scrolled content may
-overlap the toolbar. Interactive Designer appearance, editing, palette
-insertion and saved/reopened QML for this prototype remain to be checked.
+overlap the toolbar. The four added pages use fixed sample states and omit production logic, error
+and inhibitor variations. Overview and Diagnostics use simpler mock content
+and do not exactly match production details: the power actions and monitoring
+status stack vertically in the headless prototype at 1060 pixels, rather
+than using the production's horizontal arrangement. Native FormCard delegate
+descriptions also look different from production's custom surface components.
+Display persistence checkboxes are deliberately disabled. Editing, drag-and-drop and
+save/reopen of these pages have not been interactively verified.
 
 Avoid switching diagnostic projects in a running Designer process: one earlier
 switch aborted with `ExportedTypeCannotBeInserted{AboutComponent}` and a

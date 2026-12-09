@@ -173,7 +173,7 @@ fi
 
 export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software
 export DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent QDS_STORE_PROJECTSTORAGE_IN_PROJECT=1
-for file in "$project/Standby.ui.qml" "$preview"; do
+for file in "$project/"*.ui.qml "$preview" "$runtime_probe"; do
     qmllint --ignore-settings -W 0 -I "$project" "$file"
 done
 if [ "$palette" = true ]; then
@@ -183,7 +183,7 @@ if [ "$palette" = true ]; then
 fi
 status=0
 timeout -k 3s 15s qml -I "$project" "$runtime_probe" > "$state/runtime.log" 2>&1 || status=$?
-if [ "$status" -ne 0 ] || ! grep -F 'Standby runtime event loop is responsive' "$state/runtime.log" >/dev/null; then
+if [ "$status" -ne 0 ] || ! grep -F 'Design runtime pages are responsive' "$state/runtime.log" >/dev/null; then
     cat "$state/runtime.log" >&2
     echo "Runtime readiness probe failed: $status; state: $state" >&2
     exit 1
@@ -194,9 +194,19 @@ if grep -E '(^| )([Ee]rror|[Ww]arning|TypeError|ReferenceError|failed to load)|p
     exit 1
 fi
 status=0
-timeout -k 3s 30s strace -f -qq -e trace=openat -s 512 -o "$state/trace" \
-    env QML_IMPORT_TRACE=1 QT_DEBUG_PLUGINS=1 LD_PRELOAD="$preload" /app/bin/qtdesignstudio -settingspath "$state/config" \
-    "$project/standby.qmlproject" "$project/Standby.ui.qml" > "$state/designer.log" 2>&1 || status=$?
+if [ "${TOPCEC_RESTRICTED_SANDBOX:-}" = 1 ]; then
+    if ! grep -Fx 'sandbox=true' /.flatpak-info >/dev/null || [ -e /var/data ]; then
+        echo "Restricted self-test requires an isolated Flatpak sandbox without app data" >&2
+        exit 1
+    fi
+    timeout -k 3s 30s env QML_IMPORT_TRACE=1 QT_DEBUG_PLUGINS=1 LD_PRELOAD="$preload" \
+        /app/bin/qtdesignstudio -settingspath "$state/config" \
+        "$project/standby.qmlproject" "$project/Standby.ui.qml" > "$state/designer.log" 2>&1 || status=$?
+else
+    timeout -k 3s 30s strace -f -qq -e trace=openat -s 512 -o "$state/trace" \
+        env QML_IMPORT_TRACE=1 QT_DEBUG_PLUGINS=1 LD_PRELOAD="$preload" /app/bin/qtdesignstudio -settingspath "$state/config" \
+        "$project/standby.qmlproject" "$project/Standby.ui.qml" > "$state/designer.log" 2>&1 || status=$?
+fi
 if [ "$status" -ne 124 ]; then
     cat "$state/designer.log" >&2
     echo "Designer did not remain open: $status; state: $state" >&2
@@ -205,12 +215,16 @@ fi
 for path in "$state/data/QtProject/QtDesignStudio/source_path_v1.db" \
     "$state/cache/QtProject/QtDesignStudio/previewcache.db" \
     "$state/config/QtProject/QtDesignStudio.db"; do
-    if ! grep -F "$path" "$state/trace" >/dev/null; then
-        echo "Could not verify isolated Designer path: $path" >&2
-        exit 1
+    if [ "${TOPCEC_RESTRICTED_SANDBOX:-}" = 1 ]; then
+        [ -f "$path" ] && continue
+    elif grep -F "$path" "$state/trace" >/dev/null; then
+        continue
     fi
+    echo "Could not verify isolated Designer path: $path" >&2
+    exit 1
 done
-if grep -E 'openat\(.*\.var/app/io\.qt\.qtdesignstudio/(data|config|cache|\.local/state)/' "$state/trace" >/dev/null \
+if { [ "${TOPCEC_RESTRICTED_SANDBOX:-}" != 1 ] \
+    && grep -E 'openat\(.*\.var/app/io\.qt\.qtdesignstudio/(data|config|cache|\.local/state)/' "$state/trace" >/dev/null; } \
     || grep -F 'Skipping node with unknown type' "$state/designer.log" >/dev/null; then
     cat "$state/designer.log" >&2
     echo "Designer isolation or type resolution failed; state: $state" >&2
@@ -233,7 +247,7 @@ if [ "$kde_platform" = true ]; then
     echo "Verified Puppet KDE platform plugin loading"
 fi
 if [ "$palette" = true ]; then
-    if ! grep -F "$state/designer/native.metainfo" "$state/trace" >/dev/null; then
+    if [ "${TOPCEC_RESTRICTED_SANDBOX:-}" != 1 ] && ! grep -F "$state/designer/native.metainfo" "$state/trace" >/dev/null; then
         echo "Designer did not open experimental palette metadata; state: $state" >&2
         exit 1
     fi

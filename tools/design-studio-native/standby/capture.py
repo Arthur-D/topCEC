@@ -11,7 +11,7 @@ from PySide6.QtGui import QColor, QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine, QQmlExpression
 from PySide6.QtQuick import QQuickWindow
 
-root, run, output, theme, scroll = sys.argv[1:]
+root, run, output, theme, scroll, section = sys.argv[1:]
 sys.path.insert(0, root + "/tools/preview")
 from preview import prepare_theme, verify_isolation, PreviewAutomation
 
@@ -24,6 +24,7 @@ engine.load(QUrl.fromLocalFile(root + "/tools/design-studio-native/standby/runti
 if not engine.rootObjects() or not isinstance(engine.rootObjects()[0], QQuickWindow):
     raise RuntimeError("Prototype window did not load")
 window = engine.rootObjects()[0]
+window.setProperty("section", section)
 window.resize(1060, 700)
 window.show()
 automation = PreviewAutomation(engine, window, None)
@@ -32,7 +33,7 @@ automation = PreviewAutomation(engine, window, None)
 def capture():
     try:
         automation.scroll(float(scroll))
-        card = window.findChild(QObject, "standbyInputCard")
+        card = window.findChild(QObject, "standbyInputCard" if section == "standby" else "prototypeThemeCard")
         if card is None:
             raise RuntimeError("Prototype card not found")
         roles = {}
@@ -58,7 +59,7 @@ def capture():
             raise RuntimeError("Unexpected window or image dimensions")
         if image.isNull() or not image.save(output):
             raise RuntimeError("Could not save screenshot")
-        evidence = {"requested": theme, "scheme": scheme, "roles": roles, "scroll": float(scroll),
+        evidence = {"requested": theme, "scheme": scheme, "roles": roles, "section": section, "scroll": float(scroll),
                     "logicalSize": [window.width(), window.height()],
                     "imageSize": [image.width(), image.height()]}
         Path(output).with_suffix(".json").write_text(json.dumps(evidence, indent=2) + "\n")
