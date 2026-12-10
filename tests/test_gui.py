@@ -2405,7 +2405,11 @@ class GuiChecks(unittest.TestCase):
             self.pending = pending
             self.callback = None
             self.result = None
+            self.deleted = False
             self.finished = SimpleNamespace(connect=self._connect)
+
+        def deleteLater(self):
+            self.deleted = True
 
         def _connect(self, callback):
             self.callback = callback
@@ -3707,6 +3711,7 @@ class GuiChecks(unittest.TestCase):
                 arguments=lambda: [json.dumps({
                     'schema_version': 1, **DEFAULT_CONFIG,
                 })]))
+        self.assertTrue(all(watcher.deleted for watcher in watchers[:2]))
         self.assertEqual(
             backend.standbyReason,
             'Automatic standby blocked: Waiting for Firefox snapshot from the live bridge')

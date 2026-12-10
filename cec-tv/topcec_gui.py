@@ -1214,7 +1214,11 @@ class GuiBackend(QObject):
         def finished(completed):
             if completed in self._pending_watchers:
                 self._pending_watchers.remove(completed)
-            callback(completed.reply())
+            try:
+                callback(completed.reply())
+            finally:
+                # The watcher is parented to self; without this it lives until the GUI exits.
+                completed.deleteLater()
 
         watcher.finished.connect(finished)
 
