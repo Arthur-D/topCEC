@@ -466,6 +466,8 @@ class GuiChecks(unittest.TestCase):
         window.show()
         window.setProperty('currentSection', 2)
         app.processEvents()
+        QMetaObject.invokeMethod(window.findChild(QObject, 'showAllApps'), 'click')
+        app.processEvents()
         firefox_row = self.app_row(engine, window, 0)
         firefox_audio = firefox_row.findChild(QObject, 'firefoxAudio')
         window.findChild(QObject, 'autoSaveTimer').setProperty('interval', 250)
@@ -2615,6 +2617,8 @@ class GuiChecks(unittest.TestCase):
         window = engine.rootObjects()[0]
         window.show()
         window.setProperty('currentSection', 2)
+        app.processEvents()
+        QMetaObject.invokeMethod(window.findChild(QObject, 'showAllApps'), 'click')
         app.processEvents()
         checkbox = window.findChild(QObject, 'considerInputDevices')
         firefox_row = self.app_row(engine, window, 0)
