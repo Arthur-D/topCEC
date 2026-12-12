@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Contract and safety tests, run with launch.sh --self-test."""
 import configparser
+import json
 import os
 from pathlib import Path
 import re
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from PySide6.QtCore import QEvent, QEventLoop, QMetaObject, QObject, QTimer, QUrl, Qt, qInstallMessageHandler
 from PySide6.QtDBus import QDBusConnection, QDBusMessage
@@ -189,6 +190,101 @@ class PreviewTests(unittest.TestCase):
             self.assertEqual(clipboard.text(), "headless-only")
         finally:
             delete(engine)
+
+    def test_standby_app_filter_tracks_active_requests_with_any_search(self):
+        backend = FixtureBackend("normal")
+        game = {"id": "steam:1086940", "name": "Baldur's Gate 3",
+                "icon": "steam", "icon_file": "/mock/bg3.png"}
+        browser = {"id": "firefox.desktop", "name": "Mozilla Firefox"}
+        editor = {"id": "editor.desktop", "name": "Editor",
+                  "launcher_group": "editor.desktop"}
+        editor_alias = {**editor, "id": "editor-menu.desktop"}
+        values = backend.values()
+        values.update(installedApps=[game, browser, editor, editor_alias],
+                      observedApps=[game, browser, editor], activeInhibitorApps=[])
+        backend.values = lambda: values
+        backend.config.update(idle_inhibition_apps=[game["id"]],
+                              idle_inhibition_exceptions=[browser["id"]],
+                              force_inhibition_apps=[editor["id"]])
+        original_config = dict(backend.config)
+        engine = QQmlApplicationEngine()
+        engine.rootContext().setContextProperty("topcec", backend)
+        try:
+            engine.load(QUrl.fromLocalFile(str(ROOT / "cec-tv" / "topcec.qml")))
+            window = engine.rootObjects()[0]
+            window.show()
+            ui = PreviewAutomation(engine, window, backend)
+            ui.navigate("standby")
+            app_list = window.findChild(QObject, "installedAppsScroll")
+            search = window.findChild(QObject, "appSearch")
+            expression = QQmlExpression(
+                engine.rootContext(), window, "JSON.stringify(appChoices())")
+
+            def choices():
+                result, _ = expression.evaluate()
+                self.assertFalse(expression.hasError(), expression.error().toString())
+                return json.loads(result)
+
+            for show_all in (False, True, False):
+                window.findChild(QObject, "showAllApps").setProperty("checked", show_all)
+                for query in ("", "gate", "firefox", "editor-menu", "missing"):
+                    search.setProperty("text", query)
+                    for active in ([], [game["id"]], [browser["id"]],
+                                   [editor_alias["id"]], []):
+                        with self.subTest(show_all=show_all, query=query, active=active):
+                            values["activeInhibitorApps"] = active
+                            backend.changed.emit()
+                            ui.wait(30)
+                            expected = [
+                                entry for entry in (game, editor, browser)
+                                if (show_all or entry["id"] in active
+                                    or (entry is editor and editor_alias["id"] in active))
+                                and (not query or query in (
+                                    entry["name"] + " " + entry["id"]
+                                    + (" " + editor_alias["id"] if entry is editor else "")
+                                ).lower())
+                            ]
+                            actual = choices()
+                            self.assertEqual([entry["id"] for entry in actual],
+                                             [entry["id"] for entry in expected])
+                            self.assertEqual(app_list.property("count"), len(expected))
+                            if actual and actual[0]["id"] == game["id"]:
+                                self.assertEqual(actual[0]["icon"], game["icon"])
+                                self.assertEqual(actual[0]["iconFile"], game["icon_file"])
+                            if not expected:
+                                message = (
+                                    "No installed apps match this search." if show_all else
+                                    "No apps currently requesting screen inhibition match this search."
+                                ) if query else (
+                                    "No apps or unidentified requests are currently blocking screen "
+                                    "standby. Show all installed apps to choose one.")
+                                self.assertTrue(any(
+                                    label.property("visible") and label.property("text") == message
+                                    for label in window.findChildren(QObject)))
+            self.assertEqual(backend.config, original_config)
+            self.assertIn(game["id"], window.property("retainedAppIds").toVariant())
+        finally:
+            delete(engine)
+
+    def test_active_inhibitor_property_notifies_on_status_poll_start_and_end(self):
+        backend = GuiBackend(dbus_only=True)
+        backend._status_poll_timer.stop()
+        backend._service_data = {"observed_apps": [
+            {"id": "steam:1086940", "name": "Baldur's Gate 3"}],
+            "active_inhibitor_apps": []}
+        notifications = []
+        backend.changed.connect(lambda: notifications.append(backend.activeInhibitorApps))
+        meta = backend.metaObject()
+        prop = meta.property(meta.indexOfProperty("activeInhibitorApps"))
+        self.assertEqual(bytes(prop.notifySignal().name()), b"changed")
+        for active in ([], [{"id": "steam:1086940", "name": "Baldur's Gate 3"}], []):
+            reply = Mock(type=lambda: QDBusMessage.MessageType.ReplyMessage,
+                         arguments=lambda: [json.dumps({"active_inhibitor_apps": active})])
+            backend._status_poll_reply(backend._refresh_generation, reply)
+            self.assertEqual(backend.activeInhibitorApps, [entry["id"] for entry in active])
+            self.assertEqual(notifications[-1], backend.activeInhibitorApps)
+            self.assertEqual(backend.observedApps[0]["id"], "steam:1086940")
+        self.assertEqual(len(notifications), 3)
 
     def test_desktop_preferences_are_simulated_in_preview(self):
         backend = FixtureBackend("normal")

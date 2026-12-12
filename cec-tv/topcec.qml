@@ -949,9 +949,10 @@ Kirigami.ApplicationWindow {
                           iconFile: installedById.get(primary?.id)?.icon_file || iconFile || "",
                           inhibitionReason: app.inhibition_reason || ""})
         }
-        return grouped.filter(app => !query || ((showAllApps.checked
+        return grouped.filter(app => (showAllApps.checked
             || app.groupIds.some(id => activeInhibitorIds.has(id)))
-            && (app.name + " " + app.groupIds.join(" ")).toLowerCase().includes(query)))
+            && (!query
+                || (app.name + " " + app.groupIds.join(" ")).toLowerCase().includes(query)))
             .sort((a, b) => a.name.localeCompare(b.name))
     }
 
