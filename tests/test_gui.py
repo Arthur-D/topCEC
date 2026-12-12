@@ -466,6 +466,8 @@ class GuiChecks(unittest.TestCase):
         window.show()
         window.setProperty('currentSection', 2)
         app.processEvents()
+        QMetaObject.invokeMethod(window.findChild(QObject, 'showAllApps'), 'click')
+        app.processEvents()
         firefox_row = self.app_row(engine, window, 0)
         firefox_audio = firefox_row.findChild(QObject, 'firefoxAudio')
         window.findChild(QObject, 'autoSaveTimer').setProperty('interval', 250)
@@ -2616,6 +2618,8 @@ class GuiChecks(unittest.TestCase):
         window.show()
         window.setProperty('currentSection', 2)
         app.processEvents()
+        QMetaObject.invokeMethod(window.findChild(QObject, 'showAllApps'), 'click')
+        app.processEvents()
         checkbox = window.findChild(QObject, 'considerInputDevices')
         firefox_row = self.app_row(engine, window, 0)
         firefox_audio = firefox_row.findChild(QObject, 'firefoxAudio')
@@ -2709,7 +2713,10 @@ class GuiChecks(unittest.TestCase):
         self.assertEqual(window.findChild(QObject, 'canBlockStandbyHeading').property('text'),
                          'Can block screen standby')
         repeater = window.findChild(QObject, 'installedAppsScroll')
-        self.assertEqual(repeater.property('count'), 3)
+        self.assertEqual(repeater.property('count'), 1)
+        QMetaObject.invokeMethod(window.findChild(QObject, 'showAllApps'), 'click')
+        app.processEvents()
+        self.assertEqual(repeater.property('count'), 4)
         engine.rootContext().setContextProperty('appChoicesRepeater', repeater)
         def item(index):
             return QQmlExpression(engine.rootContext(), window,
@@ -2749,6 +2756,8 @@ class GuiChecks(unittest.TestCase):
         self.assertEqual(config_from_settings(backend.config, values)['force_inhibition_apps'],
                          ['player.desktop'])
         search = window.findChild(QObject, 'appSearch')
+        QMetaObject.invokeMethod(window.findChild(QObject, 'showAllApps'), 'click')
+        app.processEvents()
         self.assertIn('currently', search.property('placeholderText'))
         search.setProperty('text', 'archived')
         app.processEvents()
@@ -2778,12 +2787,14 @@ class GuiChecks(unittest.TestCase):
         window.findChild(QObject, 'appSearch').setProperty('text', '')
         QMetaObject.invokeMethod(window.findChild(QObject, 'showAllApps'), 'click')
         app.processEvents()
-        self.assertEqual(repeater.property('count'), 4)
+        self.assertEqual(repeater.property('count'), 1)
         values = json.loads(QQmlExpression(
             engine.rootContext(), window, 'JSON.stringify(settingsValues())').evaluate()[0])
         self.assertEqual(set(values['forceInhibitionApps']),
                          {'player.desktop', 'editor.desktop', 'editor-menu.desktop'})
         search.setProperty('text', '')
+        QMetaObject.invokeMethod(window.findChild(QObject, 'showAllApps'), 'click')
+        app.processEvents()
         editor = next(item(index) for index in range(repeater.property('count'))
                       if item(index).objectName().startswith('appRow:editor'))
         QMetaObject.invokeMethod(editor.findChild(QObject, 'forceApp:editor.desktop'), 'click')
@@ -2879,7 +2890,7 @@ class GuiChecks(unittest.TestCase):
         }
         backend._service_data = {
             'installed_apps': [], 'observed_apps': [resolved],
-            'active_inhibitor_apps': [resolved['id']],
+            'active_inhibitor_apps': [resolved],
             'installed_apps_error': None, 'inhibitions_error': None,
             'blocking_apps': [{
                 'app': "Baldur's Gate 3", 'reason': 'Playing a game',
@@ -3310,6 +3321,9 @@ class GuiChecks(unittest.TestCase):
                 window.setProperty('currentSection', 2)
                 app.processEvents()
                 app_list = window.findChild(QObject, 'installedAppsScroll')
+                self.assertEqual(app_list.property('count'), 0)
+                QMetaObject.invokeMethod(window.findChild(QObject, 'showAllApps'), 'click')
+                app.processEvents()
                 self.assertEqual(app_list.property('count'), 1)
                 row = self.app_row(engine, window, 0)
                 row_id = app_id or '__firefox_audio__'
@@ -3325,7 +3339,7 @@ class GuiChecks(unittest.TestCase):
                 engine.deleteLater()
                 app.processEvents()
 
-    def test_firefox_keeps_its_place_when_video_inhibitor_becomes_active(self):
+    def test_firefox_appears_only_while_screen_inhibition_is_active(self):
         app = QGuiApplication.instance() or QGuiApplication([])
         backend = GuiBackend(dbus_only=True)
         backend._connection_state = 'connected'
@@ -3349,13 +3363,23 @@ class GuiChecks(unittest.TestCase):
         choices = QQmlExpression(
             engine.rootContext(), window, 'JSON.stringify(appChoices())').evaluate()[0]
         self.assertEqual([item['name'] for item in json.loads(choices)],
-                         ['Chromium', 'Mozilla Firefox'])
+                         [])
         backend._service_data['active_inhibitor_apps'] = [{'id': 'firefox.desktop'}]
         backend.changed.emit()
         app.processEvents()
         active_choices = QQmlExpression(
             engine.rootContext(), window, 'JSON.stringify(appChoices())').evaluate()[0]
         self.assertEqual([item['name'] for item in json.loads(active_choices)],
+                         ['Mozilla Firefox'])
+        backend._service_data['active_inhibitor_apps'] = []
+        backend.changed.emit()
+        app.processEvents()
+        self.assertEqual(window.findChild(QObject, 'installedAppsScroll').property('count'), 0)
+        QMetaObject.invokeMethod(window.findChild(QObject, 'showAllApps'), 'click')
+        app.processEvents()
+        choices = QQmlExpression(
+            engine.rootContext(), window, 'JSON.stringify(appChoices())').evaluate()[0]
+        self.assertEqual([item['name'] for item in json.loads(choices)],
                          ['Chromium', 'Mozilla Firefox'])
         engine.deleteLater()
 
@@ -3420,6 +3444,8 @@ class GuiChecks(unittest.TestCase):
         window.setProperty('currentSection', 2)
         app.processEvents()
         page = window.findChild(QQuickItem, 'pageContent')
+        QMetaObject.invokeMethod(window.findChild(QObject, 'showAllApps'), 'click')
+        app.processEvents()
         app_list = window.findChild(QQuickItem, 'installedAppsScroll')
         self.assertGreater(page.width(), 850)
         self.assertGreater(app_list.width(), page.width() - 40)
@@ -3485,10 +3511,13 @@ class GuiChecks(unittest.TestCase):
         window.show()
         window.setProperty('currentSection', 2)
         app.processEvents()
+        QMetaObject.invokeMethod(window.findChild(QObject, 'showAllApps'), 'click')
+        app.processEvents()
         row = self.app_row(engine, window, 0)
         QMetaObject.invokeMethod(row.findChild(QObject, 'firefoxAudio'), 'click')
         search = window.findChild(QObject, 'appSearch')
         search.setProperty('text', 'firefox')
+        QMetaObject.invokeMethod(window.findChild(QObject, 'showAllApps'), 'click')
         app.processEvents()
         self.assertEqual(window.findChild(QObject, 'installedAppsScroll').property('count'), 0)
         values = json.loads(QQmlExpression(
@@ -3500,6 +3529,9 @@ class GuiChecks(unittest.TestCase):
         self.assertTrue(row.findChild(QObject, 'firefoxAudio').property('checked'))
         QMetaObject.invokeMethod(row.findChild(QObject, 'firefoxAudio'), 'click')
         search.setProperty('text', '')
+        QMetaObject.invokeMethod(window.findChild(QObject, 'showAllApps'), 'click')
+        app.processEvents()
+        self.assertEqual(window.findChild(QObject, 'installedAppsScroll').property('count'), 0)
         QMetaObject.invokeMethod(window.findChild(QObject, 'showAllApps'), 'click')
         app.processEvents()
         row = self.app_row(engine, window, 0)
@@ -3526,6 +3558,8 @@ class GuiChecks(unittest.TestCase):
         window.resize(1300, 900)
         window.show()
         window.setProperty('currentSection', 2)
+        app.processEvents()
+        QMetaObject.invokeMethod(window.findChild(QObject, 'showAllApps'), 'click')
         QTest.qWait(50)
 
         firefox_row = self.app_row(engine, window, 0)

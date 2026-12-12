@@ -1150,6 +1150,54 @@ class LiveSettingsChecks(unittest.TestCase):
 
             self.run_service(path, scenario, initial={'firefox_audio_blocks_standby': True})
 
+    def test_active_inhibitor_apps_only_contains_current_screen_idle_requests(self):
+        game = {'id': 'steam:1086940', 'name': "Baldur's Gate 3"}
+        inventory = {'outputs': [], 'adapters': [], 'inputs': [], 'errors': [],
+                     'apps': [game], 'apps_error': None}
+        plasma = Mock(requests=[])
+        plasma.health.return_value = None
+        plasma.resolved_apps.return_value = []
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(monitor, 'PlasmaInhibitions', return_value=plasma):
+            path = Path(directory) / 'config.json'
+
+            def scenario(context):
+                context.callbacks[500]()
+                context.workers[-1].poll.return_value = 0
+                context.callbacks[500]()
+                receiver = context.receiver
+                initial_config = self.config(receiver)
+                idle = {'kind': 'idle', 'app': game['id'],
+                        'reason': 'Playing a game', 'mode': 'block'}
+                unnamed = {**idle, 'app': ''}
+                unknown_id = fallback_inhibition_id(unnamed)
+                for requests, expected in (
+                        ([], []),
+                        ([{**idle, 'kind': 'sleep'}], []),
+                        ([idle], [game['id']]),
+                        ([{**idle, 'kind': 'sleep:idle'}, unnamed],
+                         [game['id'], unknown_id]),
+                        ([], []),
+                        ([{**idle, 'kind': 'sleep'}], [])):
+                    with self.subTest(requests=requests):
+                        plasma.requests = requests
+                        context.callbacks[100]()
+                        status = json.loads(receiver.GetStatus())
+                        self.assertEqual(
+                            [entry['id'] for entry in status['active_inhibitor_apps']],
+                            expected)
+                self.assertIn(game['id'], [
+                    entry['id'] for entry in status['observed_apps']])
+                self.assertEqual(self.config(receiver), initial_config)
+                plasma.requests = [idle]
+                plasma.health.return_value = 'Plasma unavailable'
+                self.assertEqual(json.loads(receiver.GetStatus())['active_inhibitor_apps'], [])
+
+            self.run_service(path, scenario, inventory=inventory,
+                             initial={'idle_inhibition_apps': [game['id']],
+                                      'idle_inhibition_exceptions': [game['id']],
+                                      'force_inhibition_apps': [game['id']]})
+
     def test_idle_inhibition_blocks_by_default_and_allows_a_tv_exception(self):
         inventory = {'outputs': [], 'adapters': [], 'inputs': [], 'errors': [],
                      'apps': [{'id': 'player.desktop', 'name': 'Player'}],

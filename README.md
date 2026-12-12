@@ -129,7 +129,12 @@ The script stays attached to the GUI until it exits.
   ignored. Attribution is limited to pointer events the service can read and
   correlate shortly before KWin reports cursor movement.
 - **Apps:** A Plasma screen-idle request blocks TV standby by default when the
-  app is on a selected display. Check **Allow standby** to save an exception
+  app is on a selected display. With **Show all installed apps** unchecked,
+  the list shows only current screen-idle requests, with or without a search.
+  Historical requests and saved policies remain stored but are not listed
+  unless active; sleep-only requests are excluded. Check **Show all installed
+  apps** to discover and configure inactive applications.
+  Check **Allow standby** to save an exception
   for that app. This setting only affects topCEC. Use **Keep awake while visible**
   to keep the TV awake while an app has a window on a selected display. These
   policies are independent; keeping the TV awake takes precedence when both apply.
