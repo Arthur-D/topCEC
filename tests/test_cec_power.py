@@ -72,6 +72,31 @@ class CecPowerChecks(unittest.TestCase):
             "CEC sending: on (adapter 'MOCK', trigger: first input event)")
         self.assertEqual(self.actions, ['off', 'on'])
 
+    def test_wake_events_preserve_first_trigger_and_report_confirmation(self):
+        events = []
+        self.power.logger = events.append
+        self.power.request('on', source='wheel ABS_X, movement 1 raw count')
+        self.power.request('on', source='later input')
+        self.assertEqual(events, [
+            'TV wake requested (trigger: wheel ABS_X, movement 1 raw count)'])
+        self.power.poll()
+        self.power.activity(source='input during wake')
+        self.children[0].finish(state='on')
+        self.power.poll()
+        self.assertEqual(sum(event.startswith('TV wake requested') for event in events), 1)
+        self.assertIn('CEC confirmed: TV on', events)
+
+    def test_failed_wake_reports_error_not_confirmation(self):
+        events = []
+        self.power.logger = events.append
+        self.power.request('on', source='manual command')
+        self.power.poll()
+        self.children[0].finish(ok=False)
+        self.power.poll()
+        self.assertIn('TV wake requested (trigger: manual command)', events)
+        self.assertTrue(any(event.startswith('CEC ERROR:') for event in events))
+        self.assertNotIn('CEC confirmed: TV on', events)
+
     def test_initial_status_read_confirms_power_without_sending_a_power_command(self):
         self.power.refresh()
         self.power.poll()

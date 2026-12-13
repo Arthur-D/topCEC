@@ -178,7 +178,10 @@ can change on reconnect or restart, so check the selection before saving.
 If saving fails, the draft and error remain visible without repeatedly retrying.
 Correct the settings or use **Retry saving** after resolving the error.
 Diagnostics also keeps a recent host event log, including status changes,
-settings, and monitoring recovery events.
+settings, monitoring recovery events, and CEC wake requests with their trigger
+and confirmed TV status. Input triggers identify the device and, for axes,
+movement and threshold; keyboard key codes are not recorded. Recent events are
+held in memory and cleared when the host service restarts.
 
 On rpm-ostree hosts with `rpm-ostree`, **Display** can keep each detected DRM
 connector logically available while the physical display is off or briefly
