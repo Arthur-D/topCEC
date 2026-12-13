@@ -249,8 +249,9 @@ def input_permission_help(error):
 class CecPower:
     OPERATION_TIMEOUT = 130.0
 
-    def __init__(self, port):
+    def __init__(self, port, *, logger=None):
         self.port = port
+        self.logger = logger
         self.state_machine = CecPowerStateMachine()
         self.process = None
         self.pending = None
@@ -258,6 +259,9 @@ class CecPower:
         self.sent = None
         self.started = 0
         self.on_retry_after = 0.0
+
+    def _log(self, message):
+        (self.logger or log)(message)
 
     @property
     def fault(self):
@@ -281,6 +285,8 @@ class CecPower:
             return
         if action != 'on' or self.pending != 'on':
             self.pending_wake_source = source if action == 'on' else None
+            if action == 'on':
+                self._log(f'TV wake requested (trigger: {source or "unspecified"})')
         self.pending = action
         if action == 'on' and self.process is not None and self.sent == 'off':
             pid = getattr(self.process, 'pid', None)
@@ -292,7 +298,7 @@ class CecPower:
                 import signal
                 try:
                     os.killpg(pid, signal.SIGTERM)
-                    log('CEC standby cancellation requested for wake')
+                    self._log('CEC standby cancellation requested for wake')
                 except ProcessLookupError:
                     pass
                 except OSError as error:
@@ -337,15 +343,15 @@ class CecPower:
                 result = json.loads(output)
                 if self.process.returncode or not result.get('ok'):
                     raise RuntimeError(result.get('error', errors or 'CEC failed'))
-                log(('CEC status: TV ' if self.sent == 'status'
-                     else 'CEC confirmed: TV ') + result['state'])
                 self.state_machine.confirm(result['state'])
+                self._log(('CEC status: TV ' if self.sent == 'status'
+                           else 'CEC confirmed: TV ') + result['state'])
             except Exception as error:
                 if self.sent == 'status':
                     self.state_machine.set_fault(str(error))
                 else:
                     self.state_machine.fail(error, self.sent)
-                log('CEC ERROR: ' + self.fault + '; further standby blocked')
+                self._log('CEC ERROR: ' + self.fault + '; further standby blocked')
                 if self.sent == 'on':
                     # A new activity event may queue a retry, at most once per
                     # ten seconds after failure. Never retry without activity.
@@ -368,12 +374,12 @@ class CecPower:
             self.process = process
             self.started, self.sent = time.monotonic(), action
             if action == 'status':
-                log(f'CEC reading: status (adapter {self.port!r})')
+                self._log(f'CEC reading: status (adapter {self.port!r})')
             elif action == 'on':
-                log(f'CEC sending: on (adapter {self.port!r}, '
-                    f'trigger: {source or "unspecified"})')
+                self._log(f'CEC sending: on (adapter {self.port!r}, '
+                          f'trigger: {source or "unspecified"})')
             else:
-                log('CEC sending: standby')
+                self._log('CEC sending: standby')
 
     def close(self):
         # Do not abandon a delayed OFF after the monitor has stopped.
@@ -388,15 +394,16 @@ class CecPower:
                 self.process.communicate()
             self.process = None
         if self.may_be_off:
-            log(f'CEC sending: on (adapter {self.port!r}, '
-                'trigger: shutdown recovery)')
+            self._log('TV wake requested (trigger: shutdown recovery)')
+            self._log(f'CEC sending: on (adapter {self.port!r}, '
+                      'trigger: shutdown recovery)')
             try:
                 result = subprocess.run(
                     [sys.executable, str(Path(__file__).with_name('cec-power-command.py')),
                      'on', '--port', self.port], capture_output=True, text=True, timeout=130)
-                log('CEC shutdown: ' + result.stdout.strip())
+                self._log('CEC shutdown: ' + result.stdout.strip())
             except Exception as error:
-                log('CEC shutdown error: ' + str(error))
+                self._log('CEC shutdown error: ' + str(error))
 
 
 def request_manual_power(power, action, fail_safe_reason):
@@ -1134,7 +1141,7 @@ def run(args, *, activity_provider_factory=None, media_provider=None,
     if kde_settings is not None:
         kde_settings.fallback_timeout = getattr(args, 'timeout_seconds', DEFAULT_TIMEOUT)
     if cec_backend_factory is None:
-        cec_backend_factory = CecPower
+        cec_backend_factory = lambda port: CecPower(port, logger=log)
     power: CecBackend | None = (
         cec_backend_factory(args.cec_port) if args.cec else None)
     if media_provider is None:
@@ -2006,11 +2013,13 @@ def run(args, *, activity_provider_factory=None, media_provider=None,
                         source = activity_provider.event_activity(
                             state, event, focus == target_output)
                         if source:
+                            details = (source if event.type == ecodes.EV_KEY else
+                                       f'event type={event.type} code={event.code} '
+                                       f'value={event.value} ({source})')
                             activity(
                                 f'evdev {getattr(device, "name", None)!r} at '
                                 f'{state["path"]!r} (resolved {state["identity"]!r}): '
-                                f'event type={event.type} code={event.code} '
-                                f'value={event.value} ({source})')
+                                f'{details}')
                 except BlockingIOError:
                     pass
             now = time.monotonic()
@@ -3071,7 +3080,7 @@ def self_test():
                 wake_requested=False,
                 source=("evdev 'Test keyboard' at 'unused' "
                         f"(resolved {str(Path('unused').resolve())!r}): "
-                        "event type=1 code=28 value=1 (keyboard/wheel)"))
+                        "keyboard/wheel"))
 
         def test_runtime_startup_messages_reflect_configured_timeout(self):
             custom = self.run_monitor_steps([(0, None, None)], timeout=600)

@@ -445,7 +445,7 @@ class LiveSettingsChecks(unittest.TestCase):
 
     def run_service(self, path, scenario, *, initial=None, fail_inputs=(), fail_adapter=None,
                     plasma_timeout_seconds='unread', inventory=None,
-                    debug_pointer_suppressions=False):
+                    debug_pointer_suppressions=False, use_default_power=False):
         config = {**DEFAULT_CONFIG, 'target_output': '/mock/output',
                   'devices': ['/mock/keyboard'], 'cec_port': '/mock/cec',
                   **(initial or {})}
@@ -527,7 +527,7 @@ class LiveSettingsChecks(unittest.TestCase):
             'gi': SimpleNamespace(), 'gi.repository': SimpleNamespace(GLib=glib),
             'evdev': SimpleNamespace(InputDevice=open_input, ecodes=SimpleNamespace(
                 EV_ABS=3, EV_KEY=1, EV_SYN=0, SYN_DROPPED=3, SYN_REPORT=0,
-                ABS_RZ=2, ABS_MT_SLOT=47, ABS={})),
+                ABS_RZ=2, ABS_MT_SLOT=47, ABS={0: 'ABS_X'})),
         }
         args = SimpleNamespace(
             target=config['target_output'], timeout_seconds=config['timeout_seconds'],
@@ -562,7 +562,8 @@ class LiveSettingsChecks(unittest.TestCase):
                 patch.object(monitor, 'PointerSourceTracker',
                              side_effect=lambda *_args: context.pointer_sources):
             context.args = args
-            self.assertEqual(monitor.run(args, cec_backend_factory=make_power,
+            self.assertEqual(monitor.run(args, cec_backend_factory=(
+                                         None if use_default_power else make_power),
                                          activity_provider_factory=make_provider), 0)
         self.assertEqual(set(context.callbacks), {100, 500})
         self.assertTrue(all(selector.closed for selector in context.selectors))
@@ -969,6 +970,55 @@ class LiveSettingsChecks(unittest.TestCase):
                     for message in messages), 1)
 
             self.run_service(path, scenario)
+
+    def test_cec_wake_request_and_confirmation_reach_recent_events(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'config.json'
+
+            def scenario(context):
+                receiver = context.receiver
+                receiver.RequestPower('on')
+                messages = [entry['message']
+                            for entry in json.loads(receiver.GetStatus())['event_log']]
+                self.assertIn(
+                    'TV wake requested (trigger: D-Bus '
+                    'net.local.CecActivity.RequestPower("on"))', messages)
+                self.assertTrue(context.callbacks[100]())
+                child = next(worker for worker in context.workers
+                             if worker.command[1].endswith('cec-power-command.py'))
+                child.returncode = 0
+                child.poll.return_value = 0
+                child.communicate.return_value = (
+                    json.dumps({'ok': True, 'state': 'on'}), '')
+                self.assertTrue(context.callbacks[100]())
+                messages = [entry['message']
+                            for entry in json.loads(receiver.GetStatus())['event_log']]
+                self.assertIn('CEC confirmed: TV on', messages)
+
+                receiver.Report('Fokus: /mock/output')
+                context.timer.expired = True
+                context.inputs[0].name = 'Test wheel'
+                context.inputs[0].events.append(
+                    SimpleNamespace(type=3, code=0, value=501))
+                self.assertTrue(context.callbacks[100]())
+                messages = [entry['message']
+                            for entry in json.loads(receiver.GetStatus())['event_log']]
+                wake = next(message for message in messages
+                            if message.startswith('TV wake requested')
+                            and 'Test wheel' in message)
+                self.assertIn('ABS_X', wake)
+                self.assertIn('movement 0.1% (1 raw counts), threshold 1', wake)
+                child = [worker for worker in context.workers
+                         if worker.command[1].endswith('cec-power-command.py')][-1]
+                child.returncode = 0
+                child.poll.return_value = 0
+                child.communicate.return_value = (
+                    json.dumps({'ok': True, 'state': 'on'}), '')
+                self.assertTrue(context.callbacks[100]())
+
+            self.run_service(path, scenario, initial={'cec_enabled': True,
+                                                     'axis_deadzone_percent': 0},
+                             use_default_power=True)
 
     def test_chromium_audio_blocks_only_selected_browser_and_display(self):
         with tempfile.TemporaryDirectory() as directory:
