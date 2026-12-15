@@ -180,7 +180,7 @@ class ChromiumMediaChecks(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(json.loads(manifest.read_text())['path'], '/unrelated')
 
-    def test_extension_detects_video_in_closed_shadow_roots(self):
+    def test_extension_detects_html_video_and_player_canvases_in_shadow_roots(self):
         if not shutil.which('node'):
             self.skipTest('Node.js unavailable')
         subprocess.run(['node', str(ROOT / 'tests/test_chromium_video.js')],

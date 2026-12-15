@@ -9,12 +9,32 @@
         return root;
     };
 
-    function hasPlayingVideo(root) {
+    function isVideoPlayerRoot(root) {
+        for (let host = root.host; host; host = host.getRootNode().host) {
+            if (host.localName === "video-player-container") return true;
+        }
+        return false;
+    }
+
+    function hasPlayingVideo(root, inVideoPlayer = isVideoPlayerRoot(root)) {
+        inVideoPlayer ||= root.host?.localName === "video-player-container";
         for (const video of root.querySelectorAll("video")) {
             if (!video.paused && !video.ended) return true;
         }
+        if (inVideoPlayer) {
+            for (const canvas of root.querySelectorAll("canvas")) {
+                if (canvas.width <= 0 || canvas.height <= 0) continue;
+                const bounds = canvas.getBoundingClientRect();
+                if (bounds.width > 0 && bounds.height > 0 &&
+                    canvas.checkVisibility({
+                        checkVisibilityCSS: true,
+                        checkOpacity: true
+                    })) return true;
+            }
+        }
         for (const element of root.querySelectorAll("*")) {
-            if (element.shadowRoot && hasPlayingVideo(element.shadowRoot))
+            if (element.shadowRoot &&
+                hasPlayingVideo(element.shadowRoot, inVideoPlayer))
                 return true;
         }
         return false;

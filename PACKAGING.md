@@ -163,6 +163,29 @@ extensions do not send URLs or page contents. Reload existing tabs after
 installing or updating an extension.
 Existing installations must accept the new site-access permissions when updating.
 
+### Chromium canvas detection heuristic (internal)
+
+Chromium extension 0.1.5 also treats a visible canvas within a
+`video-player-container` shadow tree as playing video, for Zoom's web app.
+Both canvas intrinsic dimensions and its displayed bounding rectangle must
+be positive. `checkVisibility({checkVisibilityCSS: true, checkOpacity: true})`
+rejects hidden or transparent canvases, including ancestor effects where
+supported by Chromium. Nested open shadow trees and captured closed shadow
+roots are inspected; ordinary document canvases and unrelated shadow trees
+do not activate this fallback. HTML video detection remains based on
+`!paused && !ended`, without size, visibility or audio requirements.
+
+This is a presence heuristic, not evidence that canvas frames are changing.
+Zoom may keep a visible canvas when every participant camera is disabled;
+that possible false positive is accepted pending a real-meeting check.
+Other canvas-based players without this container are not detected. Visibility
+does not establish that the canvas is on-screen or unobscured. Closed roots
+created before the extension hooks `attachShadow` cannot be inspected.
+The heuristic runs on existing snapshot queries only: it does not sample
+pixels, read canvas contents, intercept WebGL or monitor frames. Native
+messaging, D-Bus, display matching and standby settings are unchanged;
+muted or silent video still counts.
+
 ### Firefox
 
 For Firefox 140 or newer, choose **Install Add-on From File…** in
@@ -241,6 +264,20 @@ and restart the browser. It grants access to `net.local.topcec.BrowserMedia`;
 the browser environment needs `python3` and `gdbus`. The topCEC uninstaller
 leaves the browser extension, its Chromium registration and any override in
 place.
+
+For an extension-only source update of an already working installation, wait
+until any meeting has ended, then copy the new extension files into the same
+unpacked directory:
+
+```sh
+cp chromium-extension/manifest.json chromium-extension/*.js /path/to/installed/extension/
+```
+
+In `chrome://extensions`, select **Reload** on the existing topCEC card and
+confirm version **0.1.5**. Reload the Zoom tab before testing another meeting
+so both content scripts and the closed-shadow-root hook are refreshed.
+Keep the same directory and extension ID; no native-host re-registration,
+permission change, service restart or Chrome restart is needed.
 
 ## Hardware-free checks
 
