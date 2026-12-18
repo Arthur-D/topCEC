@@ -46,12 +46,7 @@ if [ "$mode" = runtime ] && [ "$widget_app" = true ]; then
     exit 2
 fi
 
-state=$(mktemp -d /tmp/topcec-standby-design.XXXXXX)
-mkdir -p "$state/home" "$state/data" "$state/config" "$state/cache" "$state/state"
-export HOME="$state/home" XDG_DATA_HOME="$state/data"
-export XDG_CONFIG_HOME="$state/config" XDG_CACHE_HOME="$state/cache"
-export XDG_STATE_HOME="$state/state"
-export GSETTINGS_BACKEND=memory
+. "$native/designer-state.sh"
 if [ "$kde_platform" = true ]; then
     plugin_root=$(qtpaths6 --query QT_INSTALL_PLUGINS)
     if [ ! -r "$plugin_root/platformthemes/KDEPlasmaPlatformTheme6.so" ]; then
@@ -167,7 +162,7 @@ if [ "$mode" = designer ]; then
     if [ "$palette" = true ]; then
         echo "Experimental private-ABI palette hook enabled for this process only."
     fi
-    exec env LD_PRELOAD="$preload" /app/bin/qtdesignstudio -settingspath "$state/config" \
+    exec env LD_PRELOAD="$preload" /app/bin/qtdesignstudio -settingspath "$XDG_CONFIG_HOME" \
         "$project/standby.qmlproject" "$project/Standby.ui.qml"
 fi
 
