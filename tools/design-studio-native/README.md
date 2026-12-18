@@ -1,5 +1,15 @@
 # Native Kirigami Design Studio proof of concept
 
+The **topCEC Design Studio** menu entry (`launch-workbench.sh`) keeps its
+preferences, window layout and indexing state in a dedicated profile at
+`${XDG_DATA_HOME:-$HOME/.local/share}/topcec-design-studio-profile` on the host.
+It does not use the normal Qt Design Studio profile or production topCEC
+settings. Only this additional directory is exposed to the interactive
+sandbox; network, device and direct bus access remain disabled. Temporary
+palette build artifacts still use a new directory for each launch.
+Self-tests and the standalone diagnostic launchers always use disposable
+profiles, even when a persistent profile is supplied in the environment.
+
 The project uses the Kirigami Heading, FormCard and FormSwitchDelegate from
 the `io.qt.qtdesignstudio` Flatpak; it does not use the topCEC backend.
 Interactive rendering of all three was confirmed in Design Studio 4.8.2.
