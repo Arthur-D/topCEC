@@ -20,65 +20,25 @@ Item {
         anchors.margins: Units.largeSpacing
         spacing: Units.smallSpacing
 
-        Heading { level: 3; text: qsTr("Idle timeout") }
-        FormCard {
-            objectName: "standbyFormCard"
+        Heading {
+            level: 3
+            text: qsTr("Idle timeout")
+            verticalAlignment: Text.AlignTop
+            font.weight: Font.Normal
+            font.underline: false
+            font.italic: false
+            font.bold: false
+        }
+        Controls.ComboBox {
+            id: timeoutMode
+            currentIndex: 0
+            displayText: "Follow Plasma's \"Turn off screen\" timeout (5 minutes)"
+            objectName: "timeoutMode"
             Layout.fillWidth: true
-            padding: Units.smallSpacing
-            maximumWidth: width
-
-            ColumnLayout {
-                Layout.fillWidth: true
-                spacing: Units.smallSpacing
-                GridLayout {
-                    Layout.fillWidth: true
-                    columns: width >= timeoutLabel.implicitWidth + timeoutMode.implicitWidth
-                        + columnSpacing ? 2 : 1
-                    columnSpacing: Units.smallSpacing
-                    Controls.Label {
-                        id: timeoutLabel
-                        Layout.fillWidth: true
-                        Layout.minimumWidth: 0
-                        text: qsTr("Idle timeout")
-                    }
-                    Controls.ComboBox {
-                        id: timeoutMode
-                        objectName: "timeoutMode"
-                        Layout.fillWidth: true
-                        Layout.minimumWidth: 0
-                        Accessible.name: qsTr("Idle timeout")
-                        Accessible.description: Sample.plasmaTimeoutLabel
-                        model: [qsTr("Follow Plasma"), qsTr("Custom"), qsTr("Disabled")]
-                    }
-                }
-                Controls.Label {
-                    Layout.fillWidth: true
-                    visible: timeoutMode.currentIndex === 0
-                    text: Sample.plasmaTimeoutLabel
-                    wrapMode: Text.Wrap
-                }
-                GridLayout {
-                    Layout.fillWidth: true
-                    columns: width >= durationLabel.implicitWidth + timeoutMinutes.implicitWidth
-                        + durationUnits.implicitWidth + columnSpacing * 2 ? 3 : 1
-                    columnSpacing: Units.smallSpacing
-                    visible: timeoutMode.currentIndex === 1
-                    Controls.Label {
-                        id: durationLabel
-                        Layout.fillWidth: true
-                        text: qsTr("Put TV in standby after")
-                    }
-                    Controls.SpinBox {
-                        id: timeoutMinutes
-                        Accessible.name: qsTr("Minutes")
-                        editable: true
-                        from: 1
-                        to: 1440
-                        value: 5
-                    }
-                    Controls.Label { id: durationUnits; text: qsTr("minutes") }
-                }
-            }
+            Layout.minimumWidth: 0
+            Accessible.name: qsTr("Idle timeout")
+            Accessible.description: Sample.plasmaTimeoutLabel
+            model: [qsTr("Follow Plasma"), qsTr("Custom"), qsTr("Disabled")]
         }
 
         Heading { level: 3; text: qsTr("Input activity") }
@@ -92,15 +52,16 @@ Item {
                 spacing: Units.smallSpacing
                 Controls.CheckBox {
                     objectName: "considerInputDevices"
-                    text: qsTr("Consider input devices")
+                    text: qsTr("Consider input devices as activity")
                     checked: true
                 }
-                Controls.Label {
-                    Layout.fillWidth: true
-                    text: qsTr("Selected input devices can prevent standby. Mouse movement also requires a selected mouse.")
-                    wrapMode: Text.Wrap
+                FormButtonDelegate {
+                    id: chooseInput
+                    text: qsTr("Choose input devices")
+                    description: ""
+                    checked: false
+                    checkable: false
                 }
-                Controls.Button { text: qsTr("Choose input devices…") }
             }
         }
 
@@ -123,8 +84,7 @@ Item {
             }
         }
 
-        Heading { level: 3; text: qsTr("Apps") }
-        Heading { level: 4; text: qsTr("Can block screen standby") }
+        Heading { level: 4; text: qsTr("App standby rules") }
         FormCard {
             objectName: "appPolicyCard"
             Layout.fillWidth: true
@@ -288,6 +248,6 @@ Item {
             }
         }
         Heading { level: 4; text: qsTr("Currently blocking standby") }
-        Controls.Label { Layout.fillWidth: true; text: Sample.blockingStatus; wrapMode: Text.Wrap }
+        Controls.Label { Layout.fillWidth: true; text: Sample.blockingStatus; wrapMode: Text.Wrap; font.bold: true }
     }
 }

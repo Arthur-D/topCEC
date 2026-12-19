@@ -1174,7 +1174,7 @@ class GuiChecks(unittest.TestCase):
                 ('standbyNavigation', 'Standby'),
                 ('inputNavigation', 'Input')):
             self.assertEqual(window.findChild(QObject, name).property('text'), label)
-        for name in ('equipmentFormCard', 'standbyFormCard'):
+        for name in ('equipmentFormCard',):
             card = window.findChild(QObject, name)
             self.assertIsNotNone(card)
         self.assertEqual(window.findChild(QObject, 'serviceStatusLabel').property('text'),
@@ -1296,10 +1296,8 @@ class GuiChecks(unittest.TestCase):
         }))
         timeout.setProperty('currentIndex', 0)
         self.assertEqual(timeout.property('currentText'), 'Follow Plasma')
-        timeout_description = window.findChild(QObject, 'plasmaTimeoutDescription')
-        self.assertTrue(timeout_description.property('visible'))
-        self.assertEqual(timeout_description.property('text'),
-                         'Follow Plasma power setting (10 minutes)')
+        self.assertEqual(timeout.property('displayText'),
+                         'Follow Plasma\'s "Turn off screen" timeout (10 minutes)')
         backend._status_poll_reply(0, self.reply({
             'plasma_timeout_read': True,
             'plasma_timeout_seconds': 300,
@@ -3450,7 +3448,7 @@ class GuiChecks(unittest.TestCase):
         self.assertGreater(page.width(), 850)
         self.assertGreater(app_list.width(), page.width() - 40)
         for section, card_name in ((0, 'powerCard'), (1, 'equipmentFormCard'),
-                                   (2, 'standbyFormCard'), (3, 'inputFormCard')):
+                                   (3, 'inputFormCard')):
             window.setProperty('currentSection', section)
             QTest.qWait(30)
             card = window.findChild(QObject, card_name)
@@ -3572,7 +3570,9 @@ class GuiChecks(unittest.TestCase):
         for width in (1300, 775):
             window.resize(width, 900)
             QTest.qWait(50)
-            self.assertEqual(window.findChild(QObject, 'idleTimeoutLabel').property('lineCount'), 1)
+            timeout = window.findChild(QObject, 'timeoutMode')
+            self.assertTrue(timeout.property('visible'))
+            self.assertGreater(timeout.property('width'), 200)
             firefox_positions = [
                 control.mapToItem(firefox_row, QPointF(0, 0)) for control in firefox_controls]
             player_positions = [

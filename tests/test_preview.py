@@ -609,7 +609,8 @@ class PreviewTests(unittest.TestCase):
             ui.navigate("standby")
             timeout = window.findChild(QObject, "timeoutMode")
             self.assertEqual(timeout.property("currentText"), "Follow Plasma")
-            self.assertTrue(window.findChild(QObject, "plasmaTimeoutDescription").property("visible"))
+            self.assertTrue(timeout.property("displayText").startswith(
+                "Follow Plasma's \"Turn off screen\" timeout"))
             ui.navigate("diagnostics")
             self.assertEqual(window.findChild(QObject, "monitoringStatusGrid").property("columns"), 1)
             self.assertEqual(window.findChild(QObject, "copyPageButton").property("text"), "Copy")

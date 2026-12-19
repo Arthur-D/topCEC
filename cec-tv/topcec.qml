@@ -353,6 +353,13 @@ Kirigami.ApplicationWindow {
         autoSaveTimer.restart()
     }
 
+    function plasmaTimeoutComboText() {
+        let match = /\(([^)]*)\)$/.exec(topcec.plasmaTimeoutLabel)
+        return match
+            ? "Follow Plasma's \"Turn off screen\" timeout (" + match[1] + ")"
+            : "Follow Plasma's \"Turn off screen\" timeout"
+    }
+
     function scheduleAutoSave() {
         autoSaveTimer.restart()
     }
@@ -1814,75 +1821,51 @@ Kirigami.ApplicationWindow {
                                 level: 3
                                 text: "Idle timeout"
                             }
-                            SurfaceFrame {
-                                objectName: "standbyFormCard"
+                            CopyableComboBox {
+                                id: timeoutMode
+                                objectName: "timeoutMode"
                                 Layout.fillWidth: true
-                                ColumnLayout {
-                                    width: parent.width
-                                    spacing: Kirigami.Units.smallSpacing
-                                    GridLayout {
-                                        Layout.fillWidth: true
-                                        columns: width >= idleTimeoutLabel.implicitWidth
-                                            + timeoutMode.implicitWidth + columnSpacing ? 2 : 1
-                                        columnSpacing: Kirigami.Units.smallSpacing
-                                        SelectableLabel {
-                                            id: idleTimeoutLabel
-                                            objectName: "idleTimeoutLabel"
-                                            text: "Idle timeout"
-                                            Layout.fillWidth: true
-                                            Layout.minimumWidth: 0
-                                        }
-                                        CopyableComboBox {
-                                            id: timeoutMode
-                                            objectName: "timeoutMode"
-                                            Layout.fillWidth: true
-                                            Layout.minimumWidth: 0
-                                            Accessible.name: "Idle timeout"
-                                            Accessible.description: topcec.plasmaTimeoutLabel
-                                            model: ["Follow Plasma", "Custom", "Disabled"]
-                                            onActivated: root.markSettingsDirty()
-                                        }
+                                Layout.minimumWidth: 0
+                                Accessible.name: "Idle timeout"
+                                Accessible.description: topcec.plasmaTimeoutLabel
+                                model: ["Follow Plasma", "Custom", "Disabled"]
+                                displayText: timeoutMode.currentIndex === 0
+                                    ? root.plasmaTimeoutComboText()
+                                    : (timeoutMode.currentIndex === 1 ? "Custom" : "Disabled")
+                                onActivated: root.markSettingsDirty()
+                            }
+                            GridLayout {
+                                Layout.fillWidth: true
+                                columns: width >= timeoutDurationLabel.implicitWidth
+                                    + timeoutMinutes.implicitWidth
+                                    + timeoutDurationUnits.implicitWidth
+                                    + columnSpacing * 2 ? 3 : 1
+                                columnSpacing: Kirigami.Units.smallSpacing
+                                visible: timeoutMode.currentIndex === 1
+                                SelectableLabel {
+                                    id: timeoutDurationLabel
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 0
+                                    text: "Put TV in standby after"
+                                }
+                                Controls.SpinBox {
+                                    id: timeoutMinutes
+                                    objectName: "timeoutMinutes"
+                                    Accessible.name: "Minutes"
+                                    editable: true
+                                    from: 1
+                                    to: 1440
+                                    onValueModified: root.markSettingsDirty()
+                                    TapHandler {
+                                        acceptedButtons: Qt.RightButton
+                                        onTapped: root.showCaption(timeoutMinutes.textFromValue(
+                                            timeoutMinutes.value, timeoutMinutes.locale))
                                     }
-                                    SelectableLabel {
-                                        objectName: "plasmaTimeoutDescription"
-                                        Layout.fillWidth: true
-                                        visible: timeoutMode.currentIndex === 0
-                                        text: topcec.plasmaTimeoutLabel
-                                    }
-                                    GridLayout {
-                                        Layout.fillWidth: true
-                                        columns: width >= timeoutDurationLabel.implicitWidth
-                                            + timeoutMinutes.implicitWidth
-                                            + timeoutDurationUnits.implicitWidth
-                                            + columnSpacing * 2 ? 3 : 1
-                                        columnSpacing: Kirigami.Units.smallSpacing
-                                        visible: timeoutMode.currentIndex === 1
-                                        SelectableLabel {
-                                            id: timeoutDurationLabel
-                                            Layout.fillWidth: true
-                                            Layout.minimumWidth: 0
-                                            text: "Put TV in standby after"
-                                        }
-                                        Controls.SpinBox {
-                                            id: timeoutMinutes
-                                            objectName: "timeoutMinutes"
-                                            Accessible.name: "Minutes"
-                                            editable: true
-                                            from: 1
-                                            to: 1440
-                                            onValueModified: root.markSettingsDirty()
-                                            TapHandler {
-                                                acceptedButtons: Qt.RightButton
-                                                onTapped: root.showCaption(timeoutMinutes.textFromValue(
-                                                    timeoutMinutes.value, timeoutMinutes.locale))
-                                            }
-                                            Keys.onMenuPressed: root.showCaption(textFromValue(value, locale))
-                                        }
-                                        SelectableLabel {
-                                            id: timeoutDurationUnits
-                                            text: "minutes"
-                                        }
-                                    }
+                                    Keys.onMenuPressed: root.showCaption(textFromValue(value, locale))
+                                }
+                                SelectableLabel {
+                                    id: timeoutDurationUnits
+                                    text: "minutes"
                                 }
                             }
                             SelectableHeading {
@@ -1898,16 +1881,15 @@ Kirigami.ApplicationWindow {
                                     CopyableCheckBox {
                                         id: considerInputDevices
                                         objectName: "considerInputDevices"
-                                        text: "Consider input devices"
+                                        text: "Consider input devices as activity"
                                         onClicked: root.markSettingsDirty()
                                     }
-                                    SelectableLabel {
-                                        Layout.fillWidth: true
-                                        text: "Selected input devices can prevent standby. Mouse movement also requires a selected mouse."
-                                    }
-                                    CopyableButton {
+                                    CopyableFormButton {
                                         objectName: "chooseStandbyInputButton"
-                                        text: "Choose input devices…"
+                                        Layout.fillWidth: true
+                                        text: "Choose input devices"
+                                        checkable: false
+                                        trailingLogo.direction: Qt.RightArrow
                                         onClicked: root.currentSection = 3
                                     }
                                 }
@@ -2152,14 +2134,9 @@ Kirigami.ApplicationWindow {
 
                     SelectableHeading {
                         visible: root.currentSection === 2
-                        level: 3
-                        text: "Apps"
-                    }
-                    SelectableHeading {
-                        visible: root.currentSection === 2
                         objectName: "canBlockStandbyHeading"
                         level: 4
-                        text: "Can block screen standby"
+                        text: "App standby rules"
                     }
                     SurfaceFrame {
                         Layout.fillWidth: true
@@ -2594,6 +2571,7 @@ Kirigami.ApplicationWindow {
                     SelectableLabel {
                         objectName: "firefoxAudioStatus"
                         Layout.fillWidth: true
+                        font.bold: true
                         visible: root.currentSection === 2 && root.firefoxAudioEnabled
                             && topcec.firefoxAudioStatusMessage.length > 0
                         text: topcec.firefoxAudioStatusMessage
@@ -2601,6 +2579,7 @@ Kirigami.ApplicationWindow {
                     SelectableLabel {
                         objectName: "chromiumAudioStatus"
                         Layout.fillWidth: true
+                        font.bold: true
                         visible: root.currentSection === 2 && topcec.chromiumAudioStatusMessage.length > 0
                         text: topcec.chromiumAudioStatusMessage
                     }
