@@ -17,7 +17,13 @@ Item {
         anchors.top: parent.top
         anchors.margins: Units.largeSpacing
         spacing: Units.mediumSpacing
-        Heading { level: 3; text: qsTr("Monitoring status") }
+        RowLayout {
+            Layout.fillWidth: true
+            Heading { Layout.fillWidth: true; level: 3; text: qsTr("Monitoring status") }
+            Kirigami.ContextualHelpButton {
+                toolTipText: qsTr("Monitoring status shows whether the host service is connected and whether standby activity is currently being evaluated.")
+            }
+        }
         FormCard {
             objectName: "prototypeThemeCard"
             Layout.fillWidth: true
@@ -47,18 +53,19 @@ Item {
             }
         }
         Controls.Label { text: qsTr("Automatic standby allowed") }
-        Heading { level: 3; text: qsTr("Simulate power actions") }
+        RowLayout {
+            Layout.fillWidth: true
+            Heading { Layout.fillWidth: true; level: 3; text: qsTr("Simulate power actions") }
+            Kirigami.ContextualHelpButton {
+                toolTipText: qsTr("Manual power actions are simulated; no CEC command is sent. Background monitoring remains active.")
+            }
+        }
         FormCard {
             Layout.fillWidth: true
             maximumWidth: width
             padding: Units.smallSpacing
             ColumnLayout {
                 Layout.fillWidth: true
-                Controls.Label {
-                    Layout.fillWidth: true
-                    wrapMode: Text.Wrap
-                    text: qsTr("Manual power actions are simulated; no CEC command is sent. Background monitoring remains active.")
-                }
                 RowLayout {
                     Controls.Button { text: qsTr("Simulate on"); icon.name: "system-shutdown" }
                     Controls.Button { text: qsTr("Simulate standby"); icon.name: "system-suspend" }

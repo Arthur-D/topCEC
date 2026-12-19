@@ -17,11 +17,12 @@ Item {
         anchors.top: parent.top
         anchors.margins: Units.largeSpacing
         spacing: Units.smallSpacing
-        Heading { level: 3; text: qsTr("TV hardware") }
-        Controls.Label {
+        RowLayout {
             Layout.fillWidth: true
-            wrapMode: Text.Wrap
-            text: qsTr("Select the TV display and CEC adapter used for power control.")
+            Heading { Layout.fillWidth: true; level: 3; text: qsTr("TV hardware") }
+            Kirigami.ContextualHelpButton {
+                toolTipText: qsTr("Select the TV display and CEC adapter used for power control.")
+            }
         }
         FormCard {
             objectName: "prototypeThemeCard"
@@ -51,7 +52,13 @@ Item {
                 Controls.CheckBox { text: qsTr("Enter adapter path manually") }
             }
         }
-        Heading { level: 3; text: qsTr("Display connection persistence") }
+        RowLayout {
+            Layout.fillWidth: true
+            Heading { Layout.fillWidth: true; level: 3; text: qsTr("Display connection persistence") }
+            Kirigami.ContextualHelpButton {
+                toolTipText: qsTr("Choose which displays stay available to the operating system when powered off or temporarily disconnected. A physically disconnected display may remain logically available. Compatibility depends on the GPU driver and display hardware.")
+            }
+        }
         FormCard {
             Layout.fillWidth: true
             maximumWidth: width
@@ -59,16 +66,6 @@ Item {
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: Units.smallSpacing
-                Controls.Label {
-                    Layout.fillWidth: true
-                    wrapMode: Text.Wrap
-                    text: qsTr("Choose which displays stay available to the operating system when powered off or temporarily disconnected. This can prevent display topology changes and interruptions to screen capture.")
-                }
-                Controls.Label {
-                    Layout.fillWidth: true
-                    wrapMode: Text.Wrap
-                    text: qsTr("A physically disconnected display may remain logically available. Compatibility depends on the GPU driver and display hardware. Changes take effect after a restart when indicated.")
-                }
                 FormDelegateSeparator { Layout.fillWidth: true }
                 Heading { level: 4; text: qsTr("Living Room TV") }
                 Controls.CheckBox { text: qsTr("Keep display connected when powered off"); enabled: false }

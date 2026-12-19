@@ -20,14 +20,21 @@ Item {
         anchors.margins: Units.largeSpacing
         spacing: Units.smallSpacing
 
-        Heading {
-            level: 3
-            text: qsTr("Idle timeout")
-            verticalAlignment: Text.AlignTop
-            font.weight: Font.Normal
-            font.underline: false
-            font.italic: false
-            font.bold: false
+        RowLayout {
+            Layout.fillWidth: true
+            Heading {
+                Layout.fillWidth: true
+                level: 3
+                text: qsTr("Idle timeout")
+                verticalAlignment: Text.AlignTop
+                font.weight: Font.Normal
+                font.underline: false
+                font.italic: false
+                font.bold: false
+            }
+            Kirigami.ContextualHelpButton {
+                toolTipText: qsTr("Choose whether to follow Plasma's screen timeout, use a custom duration, or disable automatic standby.")
+            }
         }
         Controls.ComboBox {
             id: timeoutMode
@@ -41,7 +48,13 @@ Item {
             model: [qsTr("Follow Plasma"), qsTr("Custom"), qsTr("Disabled")]
         }
 
-        Heading { level: 3; text: qsTr("Input activity") }
+        RowLayout {
+            Layout.fillWidth: true
+            Heading { Layout.fillWidth: true; level: 3; text: qsTr("Input activity") }
+            Kirigami.ContextualHelpButton {
+                toolTipText: qsTr("When enabled, activity from selected input devices prevents TV standby.")
+            }
+        }
         FormCard {
             objectName: "standbyInputCard"
             Layout.fillWidth: true
@@ -65,7 +78,13 @@ Item {
             }
         }
 
-        Heading { level: 3; text: qsTr("Displays used for activity") }
+        RowLayout {
+            Layout.fillWidth: true
+            Heading { Layout.fillWidth: true; level: 3; text: qsTr("Displays used for activity") }
+            Kirigami.ContextualHelpButton {
+                toolTipText: qsTr("Choose displays where movement from a selected mouse can prevent standby. App activity is also considered on these displays.")
+            }
+        }
         FormCard {
             objectName: "activityDisplaysCard"
             Layout.fillWidth: true
@@ -74,17 +93,18 @@ Item {
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: Units.smallSpacing
-                Controls.Label {
-                    Layout.fillWidth: true
-                    text: qsTr("Choose displays where movement from a selected mouse can prevent standby. App activity is also considered on these displays.")
-                    wrapMode: Text.Wrap
-                }
                 Controls.CheckBox { text: Sample.primaryDisplay; checked: true }
                 Controls.CheckBox { text: Sample.secondaryDisplay }
             }
         }
 
-        Heading { level: 4; text: qsTr("App standby rules") }
+        RowLayout {
+            Layout.fillWidth: true
+            Heading { Layout.fillWidth: true; level: 4; text: qsTr("App standby rules") }
+            Kirigami.ContextualHelpButton {
+                toolTipText: qsTr("Allow standby exempts an app's screen-idle request. Keep awake while visible is independent and takes precedence. Unidentified requests appear by inhibition type and reason.")
+            }
+        }
         FormCard {
             objectName: "appPolicyCard"
             Layout.fillWidth: true
@@ -93,24 +113,6 @@ Item {
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: Units.smallSpacing
-                Controls.Label {
-                    Layout.fillWidth: true
-                    text: qsTr("Apps can keep the TV awake when they request screen-idle inhibition. Choose exceptions below.")
-                    wrapMode: Text.Wrap
-                }
-                FormButtonDelegate {
-                    id: helpToggle
-                    Layout.fillWidth: true
-                    text: qsTr("How app policies work")
-                    checkable: true
-                    trailingLogo.direction: checked ? Qt.DownArrow : Qt.RightArrow
-                }
-                Controls.Label {
-                    Layout.fillWidth: true
-                    visible: helpToggle.checked
-                    text: qsTr("Allow standby exempts an app's screen-idle request. Keep awake while visible is independent and can coexist with that exception; when both apply, keeping the TV awake takes precedence. Unidentified PowerDevil requests appear by inhibition type and reason. These options control TV standby only.")
-                    wrapMode: Text.Wrap
-                }
                 Controls.CheckBox {
                     text: qsTr("Allow standby when app or browser status is unknown")
                     Accessible.description: qsTr("By default, unknown status blocks standby as a safety precaution.")
@@ -175,12 +177,18 @@ Item {
             }
         }
 
-        FormButtonDelegate {
-            id: browserSetup
+        RowLayout {
             Layout.fillWidth: true
-            text: qsTr("Set up a browser extension")
-            checkable: true
-            trailingLogo.direction: checked ? Qt.DownArrow : Qt.RightArrow
+            FormButtonDelegate {
+                id: browserSetup
+                Layout.fillWidth: true
+                text: qsTr("Set up a browser extension")
+                checkable: true
+                trailingLogo.direction: checked ? Qt.DownArrow : Qt.RightArrow
+            }
+            Kirigami.ContextualHelpButton {
+                toolTipText: qsTr("Choose your browser and installation type. Firefox uses an optional add-on. No TV or CEC adapter is needed to configure or test the extension.")
+            }
         }
         FormCard {
             Layout.fillWidth: true
@@ -190,16 +198,6 @@ Item {
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: Units.smallSpacing
-                Controls.Label {
-                    Layout.fillWidth: true
-                    text: qsTr("Choose your browser and installation type. Firefox uses an optional add-on.")
-                    wrapMode: Text.Wrap
-                }
-                Controls.Label {
-                    Layout.fillWidth: true
-                    text: qsTr("No TV or CEC adapter is needed to configure or test the extension. Keep CEC disabled while testing.")
-                    wrapMode: Text.Wrap
-                }
                 GridLayout {
                     Layout.fillWidth: true
                     columns: content.width < Units.gridUnit * 36 ? 1 : 3

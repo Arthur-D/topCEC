@@ -45,7 +45,13 @@ Item {
         ColumnLayout {
             Layout.fillWidth: true
             spacing: Units.smallSpacing
-            Heading { level: 3; text: qsTr("Equipment and standby") }
+            RowLayout {
+                Layout.fillWidth: true
+                Heading { Layout.fillWidth: true; level: 3; text: qsTr("Equipment and standby") }
+                Kirigami.ContextualHelpButton {
+                    toolTipText: qsTr("Configure the TV display and CEC adapter, and review which activity currently blocks automatic standby.")
+                }
+            }
             GridLayout {
                 Layout.fillWidth: true
                 columns: width >= Units.gridUnit * 36 ? 2 : 1
@@ -91,18 +97,22 @@ Item {
         ColumnLayout {
             Layout.fillWidth: true
             spacing: Units.smallSpacing
-            Heading { level: 3; text: qsTr("Application") }
+            RowLayout {
+                Layout.fillWidth: true
+                Heading { Layout.fillWidth: true; level: 3; text: qsTr("Application") }
+                Kirigami.ContextualHelpButton {
+                    toolTipText: qsTr("Closing the window keeps topCEC in the tray when a system tray is available. Use the tray menu to quit. Start at login launches the application after login; the host service is managed separately.")
+                }
+            }
             FormCard {
                 Layout.fillWidth: true
                 maximumWidth: width
                 FormCheckDelegate {
                     text: qsTr("Show tray icon")
-                    description: qsTr("Closing the window keeps topCEC in the tray when a system tray is available. Use the tray menu to quit.")
                     checked: true
                 }
                 FormCheckDelegate {
                     text: qsTr("Start at login")
-                    description: qsTr("Start the topCEC application at login. The host service is managed separately.")
                 }
             }
         }

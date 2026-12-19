@@ -1460,9 +1460,17 @@ Kirigami.ApplicationWindow {
                         Layout.fillWidth: true
                         visible: root.currentSection === 0
                         spacing: Kirigami.Units.smallSpacing
-                        SelectableHeading {
-                            level: 3
-                            text: "Equipment and standby"
+                        RowLayout {
+                            Layout.fillWidth: true
+                            SelectableHeading {
+                                Layout.fillWidth: true
+                                level: 3
+                                text: "Equipment and standby"
+                            }
+                            Kirigami.ContextualHelpButton {
+                                objectName: "equipmentAndStandbyHelp"
+                                toolTipText: "Configure the TV display and CEC adapter, and review which activity currently blocks automatic standby."
+                            }
                         }
                         GridLayout {
                             objectName: "overviewSummaryGrid"
@@ -1546,9 +1554,17 @@ Kirigami.ApplicationWindow {
                                 }
                             }
                         }
-                        SelectableHeading {
-                            level: 4
-                            text: "Standby status"
+                        RowLayout {
+                            Layout.fillWidth: true
+                            SelectableHeading {
+                                Layout.fillWidth: true
+                                level: 4
+                                text: "Standby status"
+                            }
+                            Kirigami.ContextualHelpButton {
+                                objectName: "overviewStandbyStatusHelp"
+                                toolTipText: root.overviewStandbyStatus
+                            }
                         }
                         FullWidthFrame {
                             padding: 0
@@ -1567,23 +1583,29 @@ Kirigami.ApplicationWindow {
                         Layout.fillWidth: true
                         visible: root.currentSection === 0
                         spacing: Kirigami.Units.smallSpacing
-                        SelectableHeading {
-                            level: 3
-                            text: qsTr("Application")
+                        RowLayout {
+                            Layout.fillWidth: true
+                            SelectableHeading {
+                                Layout.fillWidth: true
+                                level: 3
+                                text: qsTr("Application")
+                            }
+                            Kirigami.ContextualHelpButton {
+                                objectName: "applicationHelp"
+                                toolTipText: qsTr("Closing the window keeps topCEC in the tray when a system tray is available. Use the tray menu to quit. Start at login launches the application after login; the host service is managed separately.")
+                            }
                         }
                         FullWidthFrame {
                             Layout.fillWidth: true
                             FormCard.FormCheckDelegate {
                                 objectName: "trayEnabled"
                                 text: qsTr("Show tray icon")
-                                description: qsTr("Closing the window keeps topCEC in the tray when a system tray is available. Use the tray menu to quit.")
                                 checked: topcec.desktopPreferences.trayEnabled
                                 onToggled: topcec.desktopPreferences.setTrayEnabled(checked)
                             }
                             FormCard.FormCheckDelegate {
                                 objectName: "autostartEnabled"
                                 text: qsTr("Start at login")
-                                description: qsTr("Start the topCEC application at login. The host service is managed separately.")
                                 checked: topcec.desktopPreferences.autostartEnabled
                                 enabled: !topcec.desktopPreferences.busy
                                 onToggled: topcec.desktopPreferences.setAutostartEnabled(checked)
@@ -1615,13 +1637,17 @@ Kirigami.ApplicationWindow {
                             Layout.preferredHeight: visible ? implicitHeight : 0
                             Layout.maximumHeight: visible ? -1 : 0
                             spacing: Kirigami.Units.smallSpacing
-                            SelectableHeading {
-                                level: 3
-                                text: "TV hardware"
-                            }
-                            SelectableLabel {
+                            RowLayout {
                                 Layout.fillWidth: true
-                                text: "Select the TV display and CEC adapter used for power control."
+                                SelectableHeading {
+                                    Layout.fillWidth: true
+                                    level: 3
+                                    text: "TV hardware"
+                                }
+                                Kirigami.ContextualHelpButton {
+                                    objectName: "tvHardwareHelp"
+                                    toolTipText: "Select the TV display and CEC adapter used for power control."
+                                }
                             }
                             SurfaceFrame {
                                 objectName: "equipmentFormCard"
@@ -1708,11 +1734,24 @@ Kirigami.ApplicationWindow {
                                 visible: topcec.configurationSource === "defaults"
                                 text: "No saved host configuration. Legacy hardware defaults are not selected."
                             }
-                            SelectableHeading {
-                                objectName: "keepDisplayHeading"
+                            RowLayout {
                                 Layout.fillWidth: true
-                                level: 3
-                                text: "Display connection persistence"
+                                SelectableHeading {
+                                    objectName: "keepDisplayHeading"
+                                    Layout.fillWidth: true
+                                    level: 3
+                                    text: "Display connection persistence"
+                                }
+                                Kirigami.ContextualHelpButton {
+                                    objectName: "keepDisplayHelp"
+                                    toolTipText: "Choose which displays stay available to the operating system when powered off or temporarily disconnected. This can prevent display topology changes and interruptions to screen capture. A physically disconnected display may remain logically available. Compatibility depends on the GPU driver and display hardware. Changes take effect after a restart when indicated."
+                                }
+                            }
+                            SelectableLabel {
+                                objectName: "keepDisplayCompatibility"
+                                visible: false
+                                color: Kirigami.Theme.textColor
+                                text: "A physically disconnected display may remain logically available. Compatibility depends on the GPU driver and display hardware. Changes take effect after a restart when indicated."
                             }
                             SurfaceFrame {
                                 objectName: "keepDisplayFormCard"
@@ -1722,15 +1761,6 @@ Kirigami.ApplicationWindow {
                                 ColumnLayout {
                                     width: parent.width
                                     spacing: Kirigami.Units.smallSpacing
-                                    SelectableLabel {
-                                        Layout.fillWidth: true
-                                        text: "Choose which displays stay available to the operating system when powered off or temporarily disconnected. This can prevent display topology changes and interruptions to screen capture."
-                                    }
-                                    SelectableLabel {
-                                        objectName: "keepDisplayCompatibility"
-                                        Layout.fillWidth: true
-                                        text: "A physically disconnected display may remain logically available. Compatibility depends on the GPU driver and display hardware. Changes take effect after a restart when indicated."
-                                    }
                                     SelectableLabel {
                                         objectName: "keepDisplayActionFeedback"
                                         Layout.fillWidth: true
@@ -1817,9 +1847,17 @@ Kirigami.ApplicationWindow {
                             Layout.maximumWidth: Layout.preferredWidth
                             Layout.maximumHeight: visible ? -1 : 0
                             spacing: Kirigami.Units.smallSpacing
-                            SelectableHeading {
-                                level: 3
-                                text: "Idle timeout"
+                            RowLayout {
+                                Layout.fillWidth: true
+                                SelectableHeading {
+                                    Layout.fillWidth: true
+                                    level: 3
+                                    text: "Idle timeout"
+                                }
+                                Kirigami.ContextualHelpButton {
+                                    objectName: "idleTimeoutHelp"
+                                    toolTipText: topcec.plasmaTimeoutLabel
+                                }
                             }
                             CopyableComboBox {
                                 id: timeoutMode
@@ -1868,9 +1906,17 @@ Kirigami.ApplicationWindow {
                                     text: "minutes"
                                 }
                             }
-                            SelectableHeading {
-                                level: 3
-                                text: "Input activity"
+                            RowLayout {
+                                Layout.fillWidth: true
+                                SelectableHeading {
+                                    Layout.fillWidth: true
+                                    level: 3
+                                    text: "Input activity"
+                                }
+                                Kirigami.ContextualHelpButton {
+                                    objectName: "inputActivityHelp"
+                                    toolTipText: "When enabled, activity from selected input devices prevents TV standby."
+                                }
                             }
                             SurfaceFrame {
                                 objectName: "standbyInputCard"
@@ -1878,6 +1924,20 @@ Kirigami.ApplicationWindow {
                                 ColumnLayout {
                                     width: parent.width
                                     spacing: Kirigami.Units.smallSpacing
+                                    DisclosureButton {
+                                        id: appPolicyHelpToggle
+                                        objectName: "appPolicyHelpToggle"
+                                        visible: false
+                                        text: "How app policies work"
+                                    }
+                                    SelectableLabel {
+                                        objectName: "appPolicyHelp"
+                                        visible: appPolicyHelpToggle.checked
+                                        text: (topcec.automaticIdleInhibition
+                                            ? "Allow standby exempts an app's screen-idle request."
+                                            : "Allow standby controls whether this app's screen-idle request blocks TV standby.")
+                                            + " Keep awake while visible is independent and can coexist with that exception; when both apply, keeping the TV awake takes precedence. Unidentified PowerDevil requests appear by inhibition type and reason. These options control TV standby only."
+                                    }
                                     CopyableCheckBox {
                                         id: considerInputDevices
                                         objectName: "considerInputDevices"
@@ -1894,9 +1954,17 @@ Kirigami.ApplicationWindow {
                                     }
                                 }
                             }
-                            SelectableHeading {
-                                level: 3
-                                text: "Displays used for activity"
+                            RowLayout {
+                                Layout.fillWidth: true
+                                SelectableHeading {
+                                    Layout.fillWidth: true
+                                    level: 3
+                                    text: "Displays used for activity"
+                                }
+                                Kirigami.ContextualHelpButton {
+                                    objectName: "activityDisplaysHelp"
+                                    toolTipText: "Choose displays where movement from a selected mouse can prevent standby. App activity is also considered on these displays."
+                                }
                             }
                             SurfaceFrame {
                                 objectName: "activityDisplaysCard"
@@ -1904,10 +1972,6 @@ Kirigami.ApplicationWindow {
                                 ColumnLayout {
                                     width: parent.width
                                     spacing: Kirigami.Units.smallSpacing
-                                    SelectableLabel {
-                                        Layout.fillWidth: true
-                                        text: "Choose displays where movement from a selected mouse can prevent standby. App activity is also considered on these displays."
-                                    }
                                     Repeater {
                                         objectName: "mouseDisplayChoices"
                                         model: root.mouseDisplayChoices()
@@ -1948,15 +2012,15 @@ Kirigami.ApplicationWindow {
                                 level: 3
                                 text: "Detected input devices"
                             }
+                            Kirigami.ContextualHelpButton {
+                                objectName: "detectedInputDevicesHelp"
+                                toolTipText: "Choose the devices that can prevent TV standby. Input monitoring is controlled in Standby settings."
+                            }
                             SelectableLabel {
                                 Layout.maximumWidth: Kirigami.Units.gridUnit * 9
                                 Layout.minimumWidth: 0
                                 text: root.inputSelectionSummary()
                             }
-                        }
-                        SelectableLabel {
-                            Layout.fillWidth: true
-                            text: "Choose the devices that can prevent TV standby. Input monitoring is controlled in Standby settings."
                         }
                         CopyableButton {
                             objectName: "openStandbyFromInput"
@@ -2060,20 +2124,24 @@ Kirigami.ApplicationWindow {
                             level: 3
                             text: "Advanced input settings"
                         }
-                        DisclosureButton {
-                            id: manualPathsToggle
-                            objectName: "manualPathsToggle"
-                            text: "Manual device paths"
+                        RowLayout {
+                            Layout.fillWidth: true
+                            DisclosureButton {
+                                id: manualPathsToggle
+                                objectName: "manualPathsToggle"
+                                Layout.fillWidth: true
+                                text: "Manual device paths"
+                            }
+                            Kirigami.ContextualHelpButton {
+                                objectName: "manualDevicePathsHelp"
+                                toolTipText: "Enter one input device path per line."
+                            }
                         }
                         SurfaceFrame {
                             Layout.fillWidth: true
                             visible: manualPathsToggle.checked
                             ColumnLayout {
                                 width: parent.width
-                                SelectableLabel {
-                                    Layout.fillWidth: true
-                                    text: "One device path per line"
-                                }
                                 Controls.ScrollView {
                                     objectName: "devicesScroll"
                                     Layout.fillWidth: true
@@ -2100,9 +2168,17 @@ Kirigami.ApplicationWindow {
                                 }
                             }
                         }
-                        DisclosureButton {
-                            id: deadzonesToggle
-                            text: "Controller deadzones"
+                        RowLayout {
+                            Layout.fillWidth: true
+                            DisclosureButton {
+                                id: deadzonesToggle
+                                Layout.fillWidth: true
+                                text: "Controller deadzones"
+                            }
+                            Kirigami.ContextualHelpButton {
+                                objectName: "controllerDeadzonesHelp"
+                                toolTipText: "Controller deadzones ignore small axis movements near the center. They help prevent standby from being interrupted by noisy or drifting controls."
+                            }
                         }
                         SurfaceFrame {
                             Layout.fillWidth: true
@@ -2132,11 +2208,22 @@ Kirigami.ApplicationWindow {
                         }
                     }
 
-                    SelectableHeading {
+                    RowLayout {
+                        Layout.fillWidth: true
                         visible: root.currentSection === 2
-                        objectName: "canBlockStandbyHeading"
-                        level: 4
-                        text: "App standby rules"
+                        SelectableHeading {
+                            Layout.fillWidth: true
+                            objectName: "canBlockStandbyHeading"
+                            level: 4
+                            text: "App standby rules"
+                        }
+                        Kirigami.ContextualHelpButton {
+                            objectName: "appStandbyRulesHelp"
+                            toolTipText: (topcec.automaticIdleInhibition
+                                ? "Apps can keep the TV awake when they request screen-idle inhibition. Choose exceptions below."
+                                : "Choose apps whose screen-idle requests should keep the TV awake. Update the host to honor these requests by default.")
+                                + " Allow standby exempts an app's screen-idle request. Keep awake while visible is independent and can coexist with that exception; when both apply, keeping the TV awake takes precedence. Unidentified PowerDevil requests appear by inhibition type and reason. These options control TV standby only."
+                        }
                     }
                     SurfaceFrame {
                         Layout.fillWidth: true
@@ -2144,26 +2231,6 @@ Kirigami.ApplicationWindow {
                         ColumnLayout {
                             width: parent.width
                             spacing: Kirigami.Units.smallSpacing
-                            SelectableLabel {
-                                Layout.fillWidth: true
-                                text: (topcec.automaticIdleInhibition
-                                    ? "Apps can keep the TV awake when they request screen-idle inhibition. Choose exceptions below."
-                                    : "Choose apps whose screen-idle requests should keep the TV awake. Update the host to honor these requests by default.")
-                            }
-                            DisclosureButton {
-                                id: appPolicyHelpToggle
-                                objectName: "appPolicyHelpToggle"
-                                text: "How app policies work"
-                            }
-                            SelectableLabel {
-                                objectName: "appPolicyHelp"
-                                Layout.fillWidth: true
-                                visible: appPolicyHelpToggle.checked
-                                text: (topcec.automaticIdleInhibition
-                                    ? "Allow standby exempts an app's screen-idle request."
-                                    : "Allow standby controls whether this app's screen-idle request blocks TV standby.")
-                                    + " Keep awake while visible is independent and can coexist with that exception; when both apply, keeping the TV awake takes precedence. Unidentified PowerDevil requests appear by inhibition type and reason. These options control TV standby only."
-                            }
                             CopyableCheckBox {
                                 id: allowUnknownAppStatus
                                 objectName: "allowStandbyOnUnknownAppStatus"
@@ -2373,11 +2440,19 @@ Kirigami.ApplicationWindow {
                             }
                         }
                     }
-                    DisclosureButton {
-                        id: browserSetupToggle
-                        objectName: "browserSetupToggle"
+                    RowLayout {
+                        Layout.fillWidth: true
                         visible: root.currentSection === 2
-                        text: "Set up a browser extension"
+                        DisclosureButton {
+                            id: browserSetupToggle
+                            objectName: "browserSetupToggle"
+                            Layout.fillWidth: true
+                            text: "Set up a browser extension"
+                        }
+                        Kirigami.ContextualHelpButton {
+                            objectName: "browserSetupHelp"
+                            toolTipText: "Choose your browser and installation type. Firefox uses an optional add-on. No TV or CEC adapter is needed to configure or test the extension. Keep CEC disabled while testing."
+                        }
                     }
                     SurfaceFrame {
                         Layout.fillWidth: true
@@ -2385,12 +2460,8 @@ Kirigami.ApplicationWindow {
                         ColumnLayout {
                             width: parent.width
                             SelectableLabel {
-                                Layout.fillWidth: true
-                                text: "Choose your browser and installation type. Firefox uses an optional add-on."
-                            }
-                            SelectableLabel {
                                 objectName: "browserSetupHardwareHelp"
-                                Layout.fillWidth: true
+                                visible: false
                                 text: "No TV or CEC adapter is needed to configure or test the extension. Keep CEC disabled while testing."
                             }
                             Flow {
@@ -2702,9 +2773,17 @@ Kirigami.ApplicationWindow {
                             visible: topcec.firefoxAccessibilityHelp.length > 0
                             text: topcec.firefoxAccessibilityHelp
                         }
-                        SelectableHeading {
-                            level: 3
-                            text: "Monitoring status"
+                        RowLayout {
+                            Layout.fillWidth: true
+                            SelectableHeading {
+                                Layout.fillWidth: true
+                                level: 3
+                                text: "Monitoring status"
+                            }
+                            Kirigami.ContextualHelpButton {
+                                objectName: "monitoringStatusHelp"
+                                toolTipText: "Monitoring status shows whether the host service is connected and whether standby activity is currently being evaluated."
+                            }
                         }
                         FullWidthFrame {
                             Layout.fillWidth: true
@@ -2756,9 +2835,17 @@ Kirigami.ApplicationWindow {
                                 && text.length > 0 && text !== topcec.connectionMessage
                             text: topcec.standbyReason
                         }
-                        SelectableHeading {
-                            level: 3
-                            text: "Simulate power actions"
+                        RowLayout {
+                            Layout.fillWidth: true
+                            SelectableHeading {
+                                Layout.fillWidth: true
+                                level: 3
+                                text: "Simulate power actions"
+                            }
+                            Kirigami.ContextualHelpButton {
+                                objectName: "simulatePowerHelp"
+                                toolTipText: root.simulationExplanation
+                            }
                         }
                         FullWidthFrame {
                             Layout.fillWidth: true
@@ -2766,8 +2853,8 @@ Kirigami.ApplicationWindow {
                                 width: parent.width
                                 spacing: Kirigami.Units.smallSpacing
                                 SelectableLabel {
-                                    Layout.fillWidth: true
                                     objectName: "simulationExplanation"
+                                    visible: false
                                     text: root.simulationExplanation
                                 }
                                 Flow {
@@ -2795,6 +2882,10 @@ Kirigami.ApplicationWindow {
                                 Layout.fillWidth: true
                                 level: 3
                                 text: "Detected devices"
+                            }
+                            Kirigami.ContextualHelpButton {
+                                objectName: "detectedDevicesHelp"
+                                toolTipText: "Detected devices summarizes the displays, CEC adapters, and input devices currently available to topCEC."
                             }
                             CopyableButton {
                                 flat: true

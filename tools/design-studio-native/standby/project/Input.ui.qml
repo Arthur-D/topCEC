@@ -20,12 +20,10 @@ Item {
         RowLayout {
             Layout.fillWidth: true
             Heading { Layout.fillWidth: true; level: 3; text: qsTr("Detected input devices") }
+            Kirigami.ContextualHelpButton {
+                toolTipText: qsTr("Choose the devices that can prevent TV standby. Input monitoring is controlled in Standby settings.")
+            }
             Controls.Label { text: qsTr("1 selected") }
-        }
-        Controls.Label {
-            Layout.fillWidth: true
-            wrapMode: Text.Wrap
-            text: qsTr("Choose the devices that can prevent TV standby. Input monitoring is controlled in Standby settings.")
         }
         Controls.Button { text: qsTr("Open Standby settings"); flat: true }
         FormCard {
