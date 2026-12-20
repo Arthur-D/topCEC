@@ -1302,19 +1302,23 @@ class GuiChecks(unittest.TestCase):
             'plasma_timeout_read': True,
             'plasma_timeout_seconds': 300,
         }))
-        self.assertEqual(timeout_description.property('text'),
+        self.assertEqual(timeout.property('displayText'),
+                         'Follow Plasma\'s "Turn off screen" timeout (5 minutes)')
+        self.assertEqual(window.findChild(QObject, 'idleTimeoutHelp').property('toolTipText'),
                          'Follow Plasma power setting (5 minutes)')
         backend._status_poll_reply(0, self.reply({
             'plasma_timeout_read': False,
             'plasma_timeout_seconds': None,
             'plasma_timeout_fallback': True,
         }))
-        self.assertEqual(timeout_description.property('text'),
+        self.assertEqual(timeout.property('displayText'),
+                         'Follow Plasma\'s "Turn off screen" timeout (unavailable; using 5 minutes)')
+        self.assertEqual(window.findChild(QObject, 'idleTimeoutHelp').property('toolTipText'),
                          'Follow Plasma power setting (unavailable; using 5 minutes)')
         self.assertFalse(minutes.property('visible'))
         timeout.setProperty('currentIndex', 1)
         self.assertTrue(minutes.property('visible'))
-        self.assertFalse(timeout_description.property('visible'))
+        self.assertEqual(timeout.property('displayText'), 'Custom')
 
         self.assertFalse(window.findChild(QObject, 'simulateOnButton').property('visible'))
         self.assertFalse(window.findChild(QObject, 'simulateOffButton').property('visible'))
@@ -2709,7 +2713,7 @@ class GuiChecks(unittest.TestCase):
         window.setProperty('currentSection', 2)
         app.processEvents()
         self.assertEqual(window.findChild(QObject, 'canBlockStandbyHeading').property('text'),
-                         'Can block screen standby')
+                         'App standby rules')
         repeater = window.findChild(QObject, 'installedAppsScroll')
         self.assertEqual(repeater.property('count'), 1)
         QMetaObject.invokeMethod(window.findChild(QObject, 'showAllApps'), 'click')
