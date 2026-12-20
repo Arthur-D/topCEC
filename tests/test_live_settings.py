@@ -1129,6 +1129,7 @@ class LiveSettingsChecks(unittest.TestCase):
                 self.assertTrue(context.callbacks[100]())
                 status = json.loads(receiver.GetStatus())
                 self.assertTrue(any(item['reason'] == 'Video'
+                                    and item.get('mediaPlayback') is True
                                     for item in status['blocking_apps']))
                 snapshot['windows'][0]['tabs'][0]['video'] = None
                 context.browser_receiver.Report(json.dumps(snapshot))

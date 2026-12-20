@@ -2351,6 +2351,18 @@ Kirigami.ApplicationWindow {
                                                 text: modelData.inhibitionReason
                                                 color: Kirigami.Theme.textColor
                                             }
+                                            SelectableLabel {
+                                                objectName: "appMediaReason:" + modelData.id
+                                                readonly property string browserName: modelData.isFirefox
+                                                    ? "Mozilla Firefox"
+                                                    : (modelData.browserId ? modelData.name : "")
+                                                readonly property var blocker: browserName
+                                                    ? topcec.blockingApps.find(item => item.app === browserName
+                                                        && item.mediaReason) : null
+                                                Layout.fillWidth: true
+                                                visible: !!blocker
+                                                text: blocker ? "Media blocking standby: " + blocker.mediaReason : ""
+                                            }
                                         }
                                     }
                                     CopyableCheckBox {

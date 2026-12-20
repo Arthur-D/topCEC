@@ -33,6 +33,8 @@ class FixtureBackend(QObject):
                            cec_enabled=True, devices=["/dev/input/by-id/preview-keyboard"])
         if scenario == "inhibitors":
             self.config["firefox_audio_blocks_standby"] = True
+            self.config["chromium_audio_blocks_standby"] = ["chrome"]
+            self.config["chromium_video_blocks_standby"] = ["chrome"]
         self._draft = None
         self._clipboard = ""
         self._message = ""
@@ -107,6 +109,10 @@ class FixtureBackend(QObject):
             {"id": "org.mozilla.firefox", "name": "Firefox", "icon": "firefox"},
             {"id": "org.kde.haruna", "name": "Haruna", "icon": "haruna"},
         ]
+        chrome = {"id": "com.google.Chrome.desktop", "name": "Google Chrome",
+                  "icon": "google-chrome", "inhibition_reason": "Playing audio"}
+        if inhibited:
+            apps.append(chrome)
         displays = [{"path": "HDMI-A-1", "label": "Living Room TV",
                      "connector": "HDMI-A-1", "aliases": []},
                     {"path": "DP-1", "label": "Desktop Monitor",
@@ -144,9 +150,12 @@ class FixtureBackend(QObject):
             "browserSetupMessage": self._browser_message, "browserSetupPath": "",
             "browserSetupPending": False, "browserExtensionReports": {},
             "installedApps": apps if available else [], "observedApps": apps if inhibited else [],
-            "activeInhibitorApps": ["org.mozilla.firefox"] if inhibited else [],
+            "activeInhibitorApps": ["org.mozilla.firefox", chrome["id"]] if inhibited else [],
             "inhibitionHistoryMessage": "", "appDiscoveryMessage": "" if available else "Installed apps unavailable.",
             "blockingApps": [{"app": "Firefox", "reason": "Audio", "identityUnknown": False,
+                              "locationUnknown": False},
+                             {"app": "Google Chrome", "reason": "Audio and video",
+                              "mediaReason": "Audio and video", "identityUnknown": False,
                               "locationUnknown": False}] if inhibited else [],
             "eventLog": "12:00:00  Preview monitoring started\n12:05:00  TV is on",
             "inhibitionsMessage": "" if available else "Plasma idle-inhibition status is unavailable.",

@@ -2991,6 +2991,51 @@ class GuiChecks(unittest.TestCase):
         self.assertEqual(blocker_text(0), 'Mozilla Firefox · Audio')
         engine.deleteLater()
 
+    def test_browser_row_shows_detected_media_separately_from_inhibition_reason(self):
+        app = QGuiApplication.instance() or QGuiApplication([])
+        backend = GuiBackend(dbus_only=True)
+        backend._connection_state = 'connected'
+        backend._service_status = 'running'
+        chrome = {'id': 'com.google.Chrome.desktop', 'name': 'Google Chrome',
+                  'inhibition_reason': 'Playing audio'}
+        backend._service_data = {
+            'installed_apps': [chrome], 'observed_apps': [chrome],
+            'active_inhibitor_apps': [chrome],
+            'blocking_apps': [
+                {'app': 'Google Chrome', 'reason': 'Audio',
+                 'identityUnknown': False, 'locationUnknown': False},
+                {'app': 'Google Chrome', 'reason': 'Video', 'mediaPlayback': True,
+                 'identityUnknown': False, 'locationUnknown': False},
+            ],
+        }
+        engine = QQmlApplicationEngine()
+        engine.rootContext().setContextProperty('topcec', backend)
+        engine.load(QUrl.fromLocalFile(str(ROOT / 'cec-tv/topcec.qml')))
+        window = engine.rootObjects()[0]
+        window.show()
+        window.setProperty('currentSection', 2)
+        app.processEvents()
+        row = self.app_row(engine, window, 0)
+        self.assertEqual(row.findChild(QObject, 'appInhibitionReason:' + chrome['id'])
+                         .property('text'), 'Playing audio')
+        media = row.findChild(QObject, 'appMediaReason:' + chrome['id'])
+        self.assertEqual(media.property('text'), 'Media blocking standby: Video')
+        backend._service_data['blocking_apps'].append({
+            'app': 'Google Chrome', 'reason': 'Audio', 'mediaPlayback': True,
+            'identityUnknown': False, 'locationUnknown': False})
+        backend.changed.emit()
+        app.processEvents()
+        row = self.app_row(engine, window, 0)
+        media = row.findChild(QObject, 'appMediaReason:' + chrome['id'])
+        self.assertEqual(media.property('text'), 'Media blocking standby: Audio and video')
+        backend._service_data['blocking_apps'] = backend._service_data['blocking_apps'][:1]
+        backend.changed.emit()
+        app.processEvents()
+        row = self.app_row(engine, window, 0)
+        media = row.findChild(QObject, 'appMediaReason:' + chrome['id'])
+        self.assertFalse(media.property('visible'))
+        engine.deleteLater()
+
     def test_video_fail_safe_is_not_reported_as_no_blockers(self):
         app = QGuiApplication.instance() or QGuiApplication([])
         backend = GuiBackend(dbus_only=True)
