@@ -41,6 +41,54 @@ class PreviewTests(unittest.TestCase):
         if cls.app.platformName() != "offscreen":
             raise RuntimeError("Preview tests require the offscreen Qt platform.")
 
+    def test_browser_media_blocker_keeps_inhibition_reason_separate(self):
+        backend = GuiBackend(dbus_only=True)
+        backend._service_data = {'blocking_apps': [
+            {'app': 'Google Chrome', 'reason': 'Audio',
+             'identityUnknown': False, 'locationUnknown': False},
+            {'app': 'Google Chrome', 'reason': 'Video', 'mediaPlayback': True,
+             'identityUnknown': False, 'locationUnknown': False},
+        ]}
+        self.assertEqual(backend.blockingApps[0]['mediaReason'], 'Video')
+        backend._service_data['blocking_apps'].append({
+            'app': 'Google Chrome', 'reason': 'Audio', 'mediaPlayback': True,
+            'identityUnknown': False, 'locationUnknown': False})
+        self.assertEqual(backend.blockingApps[0]['mediaReason'], 'Audio and video')
+        backend._service_data['blocking_apps'] = backend._service_data['blocking_apps'][:1]
+        self.assertEqual(backend.blockingApps[0]['mediaReason'], '')
+
+        fixture = FixtureBackend("inhibitors")
+        values = fixture.values()
+        values['blockingApps'] = backend.blockingApps
+        fixture.values = lambda: values
+        engine = QQmlApplicationEngine()
+        engine.rootContext().setContextProperty("topcec", fixture)
+        try:
+            engine.load(QUrl.fromLocalFile(str(ROOT / "cec-tv" / "topcec.qml")))
+            window = engine.rootObjects()[0]
+            window.show()
+            ui = PreviewAutomation(engine, window, fixture)
+            ui.navigate("standby")
+            engine.rootContext().setContextProperty(
+                "mediaAppList", window.findChild(QObject, "installedAppsScroll"))
+            row = QQmlExpression(engine.rootContext(), window,
+                                 "mediaAppList.itemAtIndex(1)").evaluate()[0]
+            media = row.findChild(QObject, "appMediaReason:com.google.Chrome.desktop")
+            self.assertFalse(media.property("visible"))
+            backend._service_data['blocking_apps'].append({
+                'app': 'Google Chrome', 'reason': 'Video', 'mediaPlayback': True,
+                'identityUnknown': False, 'locationUnknown': False})
+            values['blockingApps'] = backend.blockingApps
+            fixture.changed.emit()
+            self.app.processEvents()
+            row = QQmlExpression(engine.rootContext(), window,
+                                 "mediaAppList.itemAtIndex(1)").evaluate()[0]
+            media = row.findChild(QObject, "appMediaReason:com.google.Chrome.desktop")
+            self.assertEqual(media.property("text"), "Media blocking standby: Video")
+            self.assertTrue(media.property("visible"))
+        finally:
+            delete(engine)
+
     def test_selected_theme_is_isolated_and_system_is_read_only(self):
         theme = os.environ["TOPCEC_PREVIEW_THEME"]
         run = Path(os.environ["HOME"]).resolve().parent

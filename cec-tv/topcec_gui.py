@@ -995,6 +995,7 @@ class GuiBackend(QObject):
         if self.firefoxPlaybackActive:
             apps = [*apps, {
                 'app': 'Mozilla Firefox', 'reason': 'Audio',
+                'mediaPlayback': True,
                 'identityUnknown': False, 'locationUnknown': False,
             }]
         displayed = []
@@ -1005,6 +1006,9 @@ class GuiBackend(QObject):
                     or not isinstance(app.get('locationUnknown'), bool)):
                 continue
             item = dict(app)
+            item['mediaReason'] = (
+                item['reason'] if item.get('mediaPlayback') is True
+                and item['reason'] in ('Audio', 'Video') else '')
             if item['reason'] in ('Audio', 'Video'):
                 existing = next((shown for shown in displayed
                                  if shown['app'] == item['app']
@@ -1013,6 +1017,11 @@ class GuiBackend(QObject):
                 if existing:
                     if existing['reason'] != item['reason']:
                         existing['reason'] = 'Audio and video'
+                    if item['mediaReason']:
+                        if not existing['mediaReason']:
+                            existing['mediaReason'] = item['mediaReason']
+                        elif existing['mediaReason'] != item['mediaReason']:
+                            existing['mediaReason'] = 'Audio and video'
                     existing['identityUnknown'] = (
                         existing.get('identityUnknown', False)
                         or item.get('identityUnknown', False))

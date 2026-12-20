@@ -150,6 +150,10 @@ video status unknown and blocks standby on its display. Firefox video monitoring
 requires the extension whenever a Firefox window is on a selected display; its
 AT-SPI fallback detects audio only.
 
+On the Standby app row, the screen-inhibition reason comes from the application.
+Detected media that is blocking standby is shown separately; it reflects the
+enabled audio and video monitoring options.
+
 The extensions require access to sites and their frames to inspect video
 elements. Browser-restricted pages and inaccessible frames cannot be inspected;
 non-HTML players may not be detected. Reload existing tabs after updating so

@@ -1302,19 +1302,23 @@ class GuiChecks(unittest.TestCase):
             'plasma_timeout_read': True,
             'plasma_timeout_seconds': 300,
         }))
-        self.assertEqual(timeout_description.property('text'),
+        self.assertEqual(timeout.property('displayText'),
+                         'Follow Plasma\'s "Turn off screen" timeout (5 minutes)')
+        self.assertEqual(window.findChild(QObject, 'idleTimeoutHelp').property('toolTipText'),
                          'Follow Plasma power setting (5 minutes)')
         backend._status_poll_reply(0, self.reply({
             'plasma_timeout_read': False,
             'plasma_timeout_seconds': None,
             'plasma_timeout_fallback': True,
         }))
-        self.assertEqual(timeout_description.property('text'),
+        self.assertEqual(timeout.property('displayText'),
+                         'Follow Plasma\'s "Turn off screen" timeout (unavailable; using 5 minutes)')
+        self.assertEqual(window.findChild(QObject, 'idleTimeoutHelp').property('toolTipText'),
                          'Follow Plasma power setting (unavailable; using 5 minutes)')
         self.assertFalse(minutes.property('visible'))
         timeout.setProperty('currentIndex', 1)
         self.assertTrue(minutes.property('visible'))
-        self.assertFalse(timeout_description.property('visible'))
+        self.assertEqual(timeout.property('displayText'), 'Custom')
 
         self.assertFalse(window.findChild(QObject, 'simulateOnButton').property('visible'))
         self.assertFalse(window.findChild(QObject, 'simulateOffButton').property('visible'))
@@ -2709,7 +2713,7 @@ class GuiChecks(unittest.TestCase):
         window.setProperty('currentSection', 2)
         app.processEvents()
         self.assertEqual(window.findChild(QObject, 'canBlockStandbyHeading').property('text'),
-                         'Can block screen standby')
+                         'App standby rules')
         repeater = window.findChild(QObject, 'installedAppsScroll')
         self.assertEqual(repeater.property('count'), 1)
         QMetaObject.invokeMethod(window.findChild(QObject, 'showAllApps'), 'click')
@@ -2989,6 +2993,51 @@ class GuiChecks(unittest.TestCase):
         backend.changed.emit()
         app.processEvents()
         self.assertEqual(blocker_text(0), 'Mozilla Firefox · Audio')
+        engine.deleteLater()
+
+    def test_browser_row_shows_detected_media_separately_from_inhibition_reason(self):
+        app = QGuiApplication.instance() or QGuiApplication([])
+        backend = GuiBackend(dbus_only=True)
+        backend._connection_state = 'connected'
+        backend._service_status = 'running'
+        chrome = {'id': 'com.google.Chrome.desktop', 'name': 'Google Chrome',
+                  'inhibition_reason': 'Playing audio'}
+        backend._service_data = {
+            'installed_apps': [chrome], 'observed_apps': [chrome],
+            'active_inhibitor_apps': [chrome],
+            'blocking_apps': [
+                {'app': 'Google Chrome', 'reason': 'Audio',
+                 'identityUnknown': False, 'locationUnknown': False},
+                {'app': 'Google Chrome', 'reason': 'Video', 'mediaPlayback': True,
+                 'identityUnknown': False, 'locationUnknown': False},
+            ],
+        }
+        engine = QQmlApplicationEngine()
+        engine.rootContext().setContextProperty('topcec', backend)
+        engine.load(QUrl.fromLocalFile(str(ROOT / 'cec-tv/topcec.qml')))
+        window = engine.rootObjects()[0]
+        window.show()
+        window.setProperty('currentSection', 2)
+        app.processEvents()
+        row = self.app_row(engine, window, 0)
+        self.assertEqual(row.findChild(QObject, 'appInhibitionReason:' + chrome['id'])
+                         .property('text'), 'Playing audio')
+        media = row.findChild(QObject, 'appMediaReason:' + chrome['id'])
+        self.assertEqual(media.property('text'), 'Media blocking standby: Video')
+        backend._service_data['blocking_apps'].append({
+            'app': 'Google Chrome', 'reason': 'Audio', 'mediaPlayback': True,
+            'identityUnknown': False, 'locationUnknown': False})
+        backend.changed.emit()
+        app.processEvents()
+        row = self.app_row(engine, window, 0)
+        media = row.findChild(QObject, 'appMediaReason:' + chrome['id'])
+        self.assertEqual(media.property('text'), 'Media blocking standby: Audio and video')
+        backend._service_data['blocking_apps'] = backend._service_data['blocking_apps'][:1]
+        backend.changed.emit()
+        app.processEvents()
+        row = self.app_row(engine, window, 0)
+        media = row.findChild(QObject, 'appMediaReason:' + chrome['id'])
+        self.assertFalse(media.property('visible'))
         engine.deleteLater()
 
     def test_video_fail_safe_is_not_reported_as_no_blockers(self):

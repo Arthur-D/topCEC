@@ -2182,6 +2182,7 @@ def run(args, *, activity_provider_factory=None, media_provider=None,
                 if any(state is not None and state[0] for state in video_states):
                     blocking_apps.append({
                         'app': 'Mozilla Firefox', 'reason': 'Video',
+                        'mediaPlayback': True,
                         'identityUnknown': False, 'locationUnknown': False})
             browser_errors = {}
             browser_video_errors = {}
@@ -2199,6 +2200,7 @@ def run(args, *, activity_provider_factory=None, media_provider=None,
                 elif playing:
                     blocking_apps.append({
                         'app': BROWSERS[browser][0], 'reason': 'Audio',
+                        'mediaPlayback': True,
                         'identityUnknown': False, 'locationUnknown': False})
             for browser in runtime_config['chromium_video_blocks_standby']:
                 if not media_outputs:
@@ -2214,6 +2216,7 @@ def run(args, *, activity_provider_factory=None, media_provider=None,
                 elif playing:
                     blocking_apps.append({
                         'app': BROWSERS[browser][0], 'reason': 'Video',
+                        'mediaPlayback': True,
                         'identityUnknown': False, 'locationUnknown': False})
             if media_outputs and inhibition_error:
                 unknown_app_statuses.append(inhibition_error)
