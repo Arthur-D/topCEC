@@ -74,6 +74,10 @@ flatpak run --command=python3 net.local.topcec -c 'from PySide6 import QtCore, Q
 flatpak run net.local.topcec
 ```
 
+With local edits, the updater fast-forwards only and installs the resulting
+working tree. Git autostash is enabled only when the index is clean. Resolve
+any conflicts before retrying. Local edits are not copied to the design worktree.
+
 For a clean Git checkout with an upstream branch, `bash packaging/update-user.sh`
 pulls with merge enabled but without rebasing or autostashing
 (`--no-rebase --ff --no-edit --no-autostash`), reinstalls and restarts the user
