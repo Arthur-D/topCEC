@@ -130,9 +130,14 @@ The script stays attached to the GUI until it exits.
   correlate shortly before KWin reports cursor movement.
 - **Apps:** A Plasma screen-idle request blocks TV standby by default when the
   app is on a selected display. With **Show all installed apps** unchecked,
-  the list shows only current screen-idle requests, with or without a search.
+  the list shows current screen-idle requests and identifiable open fullscreen
+  windows, with or without a search. A fullscreen window is not necessarily an
+  inhibition request; its **Allow standby** rule cannot exempt another app's
+  request (for example Steam's). Older KWin bridges must be reloaded to report
+  fullscreen windows.
   Historical requests and saved policies remain stored but are not listed
-  unless active; sleep-only requests are excluded. Check **Show all installed
+  unless active or associated with a fullscreen window; sleep-only requests
+  are excluded. Check **Show all installed
   apps** to discover and configure inactive applications.
   Check **Allow standby** to save an exception
   for that app. This setting only affects topCEC. Use **Keep awake while visible**

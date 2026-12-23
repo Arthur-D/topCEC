@@ -972,6 +972,13 @@ class GuiBackend(QObject):
                 if isinstance(app, dict) and isinstance(app.get('id'), str)] \
             if isinstance(apps, list) else []
 
+    @Property('QVariantList', notify=changed)
+    def fullscreenApps(self):
+        apps = self._service_data.get('fullscreen_apps')
+        return [app for app in apps if isinstance(app, dict)
+                and isinstance(app.get('id'), str) and isinstance(app.get('name'), str)] \
+            if isinstance(apps, list) else []
+
     @Property(str, notify=changed)
     def inhibitionHistoryMessage(self):
         return str(self._service_data.get('inhibition_history_error') or '')

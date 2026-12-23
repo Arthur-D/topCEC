@@ -149,8 +149,18 @@ class PreviewTests(unittest.TestCase):
             context = engine.contextForObject(window)
             background = QQmlExpression(context, window, "Kirigami.Theme.backgroundColor").evaluate()[0]
             ui.navigate("display")
-            warning = window.findChild(QObject, "keepDisplayCompatibility")
-            self.assertGreaterEqual(contrast(warning.property("color"), background), 4.5)
+            choices = window.findChild(QObject, "keepDisplayChoices")
+            self.assertGreater(choices.property("count"), 0)
+            engine.rootContext().setContextProperty("displayChoices", choices)
+            row = QQmlExpression(context, window, "displayChoices.itemAt(0)").evaluate()[0]
+            status = row.findChild(QObject, "keepDisplayStatus:HDMI-A-1")
+            self.assertIsNotNone(status)
+            self.assertTrue(status.property("visible"))
+            self.assertTrue(status.property("text"))
+            card = window.findChild(QObject, "keepDisplayFormCard")
+            card_background = QQmlExpression(
+                context, card, "Kirigami.Theme.backgroundColor").evaluate()[0]
+            self.assertGreaterEqual(contrast(status.property("color"), card_background), 4.5)
             ui.navigate("standby")
             ui.focus("considerInputDevices")
             ring = window.findChild(QObject, "considerInputDevices:focusRing")
@@ -302,15 +312,28 @@ class PreviewTests(unittest.TestCase):
                             if not expected:
                                 message = (
                                     "No installed apps match this search." if show_all else
-                                    "No apps currently requesting screen inhibition match this search."
+                                    "No fullscreen apps or current screen inhibitors match this search."
                                 ) if query else (
-                                    "No apps or unidentified requests are currently blocking screen "
-                                    "standby. Show all installed apps to choose one.")
+                                    "No fullscreen apps or current screen inhibitors. "
+                                    "Show all installed apps to choose one.")
                                 self.assertTrue(any(
                                     label.property("visible") and label.property("text") == message
                                     for label in window.findChildren(QObject)))
             self.assertEqual(backend.config, original_config)
             self.assertIn(game["id"], window.property("retainedAppIds").toVariant())
+            window.findChild(QObject, "showAllApps").setProperty("checked", False)
+            search.setProperty("text", "")
+            values["fullscreenApps"] = [game]
+            values["activeInhibitorApps"] = []
+            backend.changed.emit()
+            ui.wait(30)
+            self.assertEqual([entry["id"] for entry in choices()], [game["id"]])
+            self.assertTrue(choices()[0]["fullscreen"])
+            self.assertEqual(choices()[0]["inhibitionReason"], "")
+            values["fullscreenApps"] = []
+            backend.changed.emit()
+            ui.wait(30)
+            self.assertEqual(choices(), [])
         finally:
             delete(engine)
 

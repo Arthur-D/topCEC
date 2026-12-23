@@ -93,6 +93,7 @@ class FixtureBackend(QObject):
     installedApps = _value("installedApps", "QVariantList")
     observedApps = _value("observedApps", "QVariantList")
     activeInhibitorApps = _value("activeInhibitorApps", "QVariantList")
+    fullscreenApps = _value("fullscreenApps", "QVariantList")
     inhibitionHistoryMessage = _value("inhibitionHistoryMessage", str)
     appDiscoveryMessage = _value("appDiscoveryMessage", str)
     blockingApps = _value("blockingApps", "QVariantList")
@@ -111,8 +112,10 @@ class FixtureBackend(QObject):
         ]
         chrome = {"id": "com.google.Chrome.desktop", "name": "Google Chrome",
                   "icon": "google-chrome", "inhibition_reason": "Playing audio"}
+        game = {"id": "steam_app_553850.desktop", "name": "HELLDIVERS 2",
+                "steam_id": "553850", "icon": "applications-games"}
         if inhibited:
-            apps.append(chrome)
+            apps.extend([chrome, game])
         displays = [{"path": "HDMI-A-1", "label": "Living Room TV",
                      "connector": "HDMI-A-1", "aliases": []},
                     {"path": "DP-1", "label": "Desktop Monitor",
@@ -151,6 +154,7 @@ class FixtureBackend(QObject):
             "browserSetupPending": False, "browserExtensionReports": {},
             "installedApps": apps if available else [], "observedApps": apps if inhibited else [],
             "activeInhibitorApps": ["org.mozilla.firefox", chrome["id"]] if inhibited else [],
+            "fullscreenApps": [game] if inhibited else [],
             "inhibitionHistoryMessage": "", "appDiscoveryMessage": "" if available else "Installed apps unavailable.",
             "blockingApps": [{"app": "Firefox", "reason": "Audio", "identityUnknown": False,
                               "locationUnknown": False},

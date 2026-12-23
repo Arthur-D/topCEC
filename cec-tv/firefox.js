@@ -17,7 +17,8 @@ function reportFirefox() {
                            output: w.output ? String(w.output.name) : 'ingen',
                            size: geometry ? [geometry.width, geometry.height] : null,
                            desktop: String(w.desktopFileName || ''),
-                           class: String(w.resourceClass || '')});
+                           class: String(w.resourceClass || ''),
+                           fullscreen: Boolean(w.fullScreen && !w.minimized)});
         }
         // One atomic message also removes closed windows and old titles.
         send('Desktop-snapshot: ' + JSON.stringify(snapshot));
