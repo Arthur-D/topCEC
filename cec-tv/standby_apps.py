@@ -10,6 +10,7 @@ import base64
 import json
 import os
 from pathlib import Path
+import re
 import tempfile
 import time
 
@@ -112,6 +113,30 @@ def window_aliases(identity, details):
     if details.get('steam_id'):
         aliases.add('steam_app_' + details['steam_id'])
     return aliases
+
+
+def fullscreen_apps(windows, apps):
+    result = {}
+    for window in windows:
+        if not window.get('fullscreen'):
+            continue
+        keys = {app_key(window[key]) for key in ('desktop', 'class') if window[key].strip()}
+        if not keys:
+            continue
+        steam_keys = {key for key in keys if re.fullmatch(r'steam_app_[0-9]+', key)}
+        matches = [app for app in apps if steam_keys
+                   & window_aliases(app_key(app['id']), app)]
+        if not matches and not steam_keys:
+            matches = [app for app in apps
+                       if keys & window_aliases(app_key(app['id']), app)]
+        if len(matches) == 1:
+            app = dict(matches[0])
+        else:
+            identity = (next(iter(steam_keys)) if len(steam_keys) == 1
+                        else window['desktop'].strip() or window['class'].strip())
+            app = {'id': identity, 'name': identity}
+        result[app['id']] = app
+    return list(result.values())
 
 
 def observed_apps(names, apps, requests=()):
@@ -289,9 +314,11 @@ def decode_windows(payload):
     for row in rows:
         if (not isinstance(row, dict)
                 or not all(isinstance(row.get(key), str)
-                           for key in ('desktop', 'class', 'output'))):
+                           for key in ('desktop', 'class', 'output'))
+                or ('fullscreen' in row and not isinstance(row['fullscreen'], bool))):
             raise ValueError('Invalid app window identity')
-        result.append({key: row[key] for key in ('desktop', 'class', 'output')})
+        result.append({key: row[key] for key in ('desktop', 'class', 'output', 'fullscreen')
+                       if key in row})
     return result
 
 

@@ -37,7 +37,8 @@ from firefox_media import (PIP_CAPTION, FirefoxPiPScan, FirefoxWebExtensionProvi
 from chromium_media import BROWSERS, ChromiumMedia, browser_key, metadata_browser
 from standby_apps import (InhibitionHistory, PlasmaInhibitions, decode_windows,
                           evaluate_inhibitions, fallback_inhibition_id,
-                          fallback_policy_apps, forced_inhibitions, is_screen_inhibition,
+                          fallback_policy_apps, forced_inhibitions, fullscreen_apps,
+                          is_screen_inhibition,
                           merge_application_records, observed_apps)
 from providers import ActivityProvider as ActivityProviderContract
 from providers import CecBackend, MediaProvider as MediaProviderContract
@@ -1743,6 +1744,10 @@ def run(args, *, activity_provider_factory=None, media_provider=None,
                 'installed_apps': equipment_snapshot.get('apps'),
                 'installed_apps_error': equipment_snapshot.get(
                     'apps_error', 'Installed app discovery has not completed'),
+                'fullscreen_apps': fullscreen_apps(
+                    app_windows, policy_apps)
+                    if app_windows_stamp is not None
+                    and now - app_windows_stamp <= mapping.ttl else [],
                 'observed_apps': [
                     *observed_apps(
                         inhibition_history.names, policy_apps, plasma_inhibitions.requests),

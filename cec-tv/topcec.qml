@@ -882,11 +882,16 @@ Kirigami.ApplicationWindow {
         let installedApps = topcec.installedApps
         let installedById = new Map(installedApps.map(app => [app.id, app]))
         let activeInhibitorIds = new Set(topcec.activeInhibitorApps)
+        let fullscreenIds = new Set(topcec.fullscreenApps.map(app => app.id))
         let installedBrowserIds = new Set(installedApps.map(app => browserForApp(app)?.id)
             .filter(Boolean))
         let firefox = installedApps.find(app => isFirefoxApp(app.id)) || null
         let apps = topcec.observedApps.filter(app =>
             browserIsInstalled(app, installedBrowserIds, !!firefox))
+        for (let app of topcec.fullscreenApps) {
+            if (!apps.some(item => item.id === app.id))
+                apps.push(app)
+        }
         let launcherGroups = new Set(apps.map(app => app.launcher_group).filter(Boolean))
         for (let app of installedApps) {
             if (app.launcher_group && retainedAppIds.includes(app.id))
@@ -943,6 +948,7 @@ Kirigami.ApplicationWindow {
                     existing.iconFile = iconFile
                 if (!existing.inhibitionReason && app.inhibition_reason)
                     existing.inhibitionReason = app.inhibition_reason
+                existing.fullscreen = existing.fullscreen || fullscreenIds.has(app.id)
                 continue
             }
             let primary = browserId ? browserApp(browserId) : (firefoxMatch ? firefox : null)
@@ -954,10 +960,11 @@ Kirigami.ApplicationWindow {
                           isFirefox: firefoxMatch, groupKey: key,
                           icon: primary?.icon || app.icon || "application-x-executable",
                           iconFile: installedById.get(primary?.id)?.icon_file || iconFile || "",
-                          inhibitionReason: app.inhibition_reason || ""})
+                          inhibitionReason: app.inhibition_reason || "",
+                          fullscreen: fullscreenIds.has(app.id)})
         }
         return grouped.filter(app => (showAllApps.checked
-            || app.groupIds.some(id => activeInhibitorIds.has(id)))
+            || app.groupIds.some(id => activeInhibitorIds.has(id) || fullscreenIds.has(id)))
             && (!query
                 || (app.name + " " + app.groupIds.join(" ")).toLowerCase().includes(query)))
             .sort((a, b) => a.name.localeCompare(b.name))
@@ -2258,7 +2265,7 @@ Kirigami.ApplicationWindow {
                                 objectName: "appSearch"
                                 Layout.fillWidth: true
                                 placeholderText: showAllApps.checked ? "Search all installed apps"
-                                    : "Search apps currently requesting screen inhibition"
+                                    : "Search apps currently fullscreen or requesting screen inhibition"
                                 Accessible.name: placeholderText
                             }
                             SelectableLabel {
@@ -2276,8 +2283,8 @@ Kirigami.ApplicationWindow {
                                 visible: root.appChoices().length === 0
                                 text: appSearch.text.trim().length > 0
                                     ? (showAllApps.checked ? "No installed apps match this search."
-                                        : "No apps currently requesting screen inhibition match this search.")
-                                    : "No apps or unidentified requests are currently blocking screen standby. Show all installed apps to choose one."
+                                        : "No fullscreen apps or current screen inhibitors match this search.")
+                                    : "No fullscreen apps or current screen inhibitors. Show all installed apps to choose one."
                             }
                             ListView {
                                 id: appList
@@ -2350,6 +2357,12 @@ Kirigami.ApplicationWindow {
                                                 visible: modelData.inhibitionReason.length > 0
                                                 text: modelData.inhibitionReason
                                                 color: Kirigami.Theme.textColor
+                                            }
+                                            SelectableLabel {
+                                                objectName: "appFullscreen:" + modelData.id
+                                                Layout.fillWidth: true
+                                                visible: modelData.fullscreen
+                                                text: "Fullscreen window"
                                             }
                                             SelectableLabel {
                                                 objectName: "appMediaReason:" + modelData.id

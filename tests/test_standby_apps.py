@@ -16,7 +16,7 @@ from inhibitor_identity import (
 from standby_apps import (
     InhibitionHistory, PlasmaInhibitions, decode_windows, evaluate_inhibitions,
     fallback_inhibition_details, fallback_inhibition_id, fallback_policy_apps,
-    forced_inhibitions, matching_inhibitions, observed_apps,
+    forced_inhibitions, fullscreen_apps, matching_inhibitions, observed_apps,
 )
 
 METHOD_CALL = 1
@@ -696,6 +696,28 @@ class StandbyAppsChecks(unittest.TestCase):
             requests, [], apps, [window], True, ['other']), [])
         self.assertFalse(matching_inhibitions(
             requests, [], apps, [window], True, ['TV'])[0]['locationUnknown'])
+
+    def test_fullscreen_apps_match_steam_and_leave_nonfullscreen_out(self):
+        game = {'id': 'HELLDIVERS 2.desktop', 'name': 'HELLDIVERS 2',
+                'steam_id': '553850'}
+        windows = decode_windows(json.dumps([
+            {'desktop': 'steam', 'class': 'steam_app_553850', 'output': 'TV',
+             'fullscreen': True},
+            {'desktop': 'editor', 'class': 'editor', 'output': 'DP-1',
+             'fullscreen': False},
+            {'desktop': '', 'class': 'other-game', 'output': 'DP-1',
+             'fullscreen': True},
+            {'desktop': '', 'class': '', 'output': 'TV', 'fullscreen': True},
+        ]))
+        apps = fullscreen_apps(windows, [game, {'id': 'steam.desktop', 'name': 'Steam'}])
+        self.assertEqual(apps, [game, {'id': 'other-game', 'name': 'other-game'}])
+        self.assertEqual(forced_inhibitions(
+            [game['id']], apps, windows, True, ['TV'])[0]['app'], game['name'])
+        self.assertEqual(forced_inhibitions(
+            ['other-game'], apps, windows, True, ['DP-1'])[0]['app'], 'other-game')
+        with self.assertRaises(ValueError):
+            decode_windows('[{"desktop":"","class":"game","output":"TV",'
+                           '"fullscreen":"true"}]')
 
     def test_selected_idle_request_is_scoped_to_display_and_preserves_reason(self):
         requests = [

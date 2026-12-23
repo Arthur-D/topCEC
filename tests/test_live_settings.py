@@ -1249,6 +1249,50 @@ class LiveSettingsChecks(unittest.TestCase):
                                       'idle_inhibition_exceptions': [game['id']],
                                       'force_inhibition_apps': [game['id']]})
 
+    def test_fullscreen_game_is_listed_without_fabricating_an_inhibitor(self):
+        game = {'id': 'HELLDIVERS 2.desktop', 'name': 'HELLDIVERS 2',
+                'steam_id': '553850'}
+        inventory = {'outputs': [], 'adapters': [], 'inputs': [], 'errors': [],
+                     'apps': [game], 'apps_error': None}
+        plasma = Mock(requests=[])
+        plasma.health.return_value = None
+        plasma.resolved_apps.return_value = []
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(monitor, 'PlasmaInhibitions', return_value=plasma), \
+                patch.object(monitor, 'firefox_window_snapshot', return_value='[]'):
+            def scenario(context):
+                receiver = context.receiver
+                context.callbacks[500]()
+                context.workers[-1].poll.return_value = 0
+                context.callbacks[500]()
+                window = {'pid': 123, 'title': 'HELLDIVERS 2', 'desktop': 'steam',
+                          'class': 'steam_app_553850', 'output': 'TV',
+                          'fullscreen': True}
+                receiver.Report('Desktop-snapshot: ' + json.dumps([window]))
+                status = json.loads(receiver.GetStatus())
+                self.assertEqual(status['fullscreen_apps'], [game])
+                self.assertEqual(status['active_inhibitor_apps'], [])
+                with patch.object(monitor.time, 'monotonic',
+                                  return_value=monitor.time.monotonic() + 1000):
+                    self.assertEqual(json.loads(receiver.GetStatus())['fullscreen_apps'], [])
+                self.apply(receiver, mouse_outputs=['TV'],
+                           firefox_audio_blocks_standby=False,
+                           force_inhibition_apps=[game['id']])
+                context.callbacks[100]()
+                self.assertEqual(json.loads(receiver.GetStatus())['blocking_apps'][0]['app'],
+                                 game['name'])
+                window['fullscreen'] = False
+                receiver.Report('Desktop-snapshot: ' + json.dumps([window]))
+                self.assertEqual(json.loads(receiver.GetStatus())['fullscreen_apps'], [])
+                context.callbacks[100]()
+                self.assertEqual(json.loads(receiver.GetStatus())['blocking_apps'][0]['app'],
+                                 game['name'])
+                receiver.Report('Desktop-snapshot: []')
+                context.callbacks[100]()
+                self.assertEqual(json.loads(receiver.GetStatus())['blocking_apps'], [])
+
+            self.run_service(Path(directory) / 'config.json', scenario, inventory=inventory)
+
     def test_idle_inhibition_blocks_by_default_and_allows_a_tv_exception(self):
         inventory = {'outputs': [], 'adapters': [], 'inputs': [], 'errors': [],
                      'apps': [{'id': 'player.desktop', 'name': 'Player'}],

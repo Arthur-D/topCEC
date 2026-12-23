@@ -150,12 +150,14 @@ class AppWindowBridgeTests(unittest.TestCase):
             function QTimer() { this.timeout = signal(); this.start = function() {}; }
             function print() {}
             function callDBus(a,b,c,d,message) { messages.push(message); }
-            var workspace = {
-                windowList: function() { return [{
+            var windowState = {
                     pid: 123, caption: "Player", desktopFileName: "player",
                     resourceClass: "Player", output: {name: "DP-1"},
-                    clientGeometry: {width: 640, height: 360}
-                }]; },
+                    clientGeometry: {width: 640, height: 360},
+                    fullScreen: true, minimized: false
+                };
+            var workspace = {
+                windowList: function() { return [windowState]; },
                 activeWindow: null, windowActivated: signal()
             };
         ''')
@@ -168,7 +170,12 @@ class AppWindowBridgeTests(unittest.TestCase):
         self.assertEqual(snapshot, [{
             'pid': 123, 'title': 'Player', 'desktop': 'player',
             'class': 'Player', 'output': 'DP-1', 'size': [640, 360],
+            'fullscreen': True,
         }])
+        engine.evaluate('messages = []; windowState.minimized = true; reportFirefox()')
+        snapshot = json.loads(engine.evaluate('messages[0]').toString().removeprefix(
+            'Desktop-snapshot: '))
+        self.assertFalse(snapshot[0]['fullscreen'])
 
 
 if __name__ == '__main__':
